@@ -293,6 +293,11 @@ struct Sidebar: View {
                         }
                         }.padding(.vertical,3).contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    if !current, let target = tab.reviewTarget(ref) {
+                        let label = "Review "+ref.short+" against "+target.short
+                        Button(label,systemImage:"eye") { tab.review(ref) }
+                            .buttonStyle(.borderless).labelStyle(.iconOnly).help(label)
+                    }
                     if ref.local && !current {
                             Button("Switch",systemImage:"arrow.right.circle") {
                                 if let tree = tab.snapshot?.trees.first(where: { $0.branch == ref.name }) {
@@ -302,6 +307,9 @@ struct Sidebar: View {
                         }
                 }.help(ref.name)
                     .contextMenu {
+                        if !current, let target = tab.reviewTarget(ref) {
+                            Button("Review against "+target.short) { tab.review(ref) }
+                        }
                         if ref.local && !current {
                             Button("Switch to "+ref.short+"…") { tab.requestSwitch(ref) }
                         }
@@ -345,7 +353,7 @@ struct Banners: View {
         }
         if tab.stale {
             HStack { Label("Branches changed since this review",systemImage:"exclamationmark.triangle")
-                Spacer(); Button("Refresh review") { tab.compare() }.disabled(!tab.canCompare) }.padding(9).background(.orange.opacity(0.15))
+                Spacer(); Button("Refresh review") { tab.compare(remember:false) }.disabled(!tab.canCompare) }.padding(9).background(.orange.opacity(0.15))
         }
     }
 }
@@ -370,7 +378,7 @@ struct History: View {
                 Button("Compare") { tab.compare() }.disabled(!tab.canCompare)
                 Button("Merge & Push…") {
                     if let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
-                }.disabled(!tab.canCompare || tab.selectedRef?.local != true || tab.targetRef?.local != true || tab.slow)
+                }.disabled(!tab.canCompare || tab.selectedRef?.local != true || tab.targetRef?.local != true || tab.slow || tab.stale || tab.reading || tab.reviewMismatch || tab.comparison?.count == 0)
                     .buttonStyle(.borderedProminent)
             }.padding(.horizontal,12).frame(height:47)
             Divider()
@@ -378,11 +386,18 @@ struct History: View {
             if let snapshot = tab.snapshot {
                 HStack {
                     if let file = tab.file {
-                        Button("History",systemImage:"chevron.left") { tab.closePatch() }.buttonStyle(.plain)
+                        Button(tab.comparison == nil ? "History" : "Review",systemImage:"chevron.left") { tab.closePatch() }.buttonStyle(.plain)
                         Divider().frame(height:15)
                         Text(file.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer()
                         Button("Blame & History…") { tab.inspect(file) }.disabled(tab.slow)
+                    } else if let review = tab.comparison {
+                        Text("Incoming").fontWeight(.semibold)
+                        Text(review.count > review.incoming.count ? "First \(review.incoming.count) of \(review.count)" : "\(review.count) commits")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("All files (\(review.files.count))") { tab.allChanges() }.disabled(tab.selection == nil)
+                        Button("Done") { tab.endComparison() }
                     } else {
                         Text("History").fontWeight(.semibold)
                         Text("\(snapshot.commits.count) loaded").foregroundStyle(.secondary)
@@ -392,7 +407,9 @@ struct History: View {
                     }
                 }.padding(.horizontal,13).frame(height:39)
                 Divider()
-                if snapshot.commits.isEmpty {
+                if let review = tab.comparison, tab.file == nil {
+                    IncomingList(tab:tab,review:review)
+                } else if snapshot.commits.isEmpty {
                     ContentUnavailableView("No commits yet",systemImage:"clock")
                 } else if split, let file = tab.file {
                     SplitPatch(tab:tab).id(file.id)
@@ -403,7 +420,12 @@ struct History: View {
                 }
                 Divider()
                 HStack {
-                    if tab.file == nil {
+                    if let review = tab.comparison, tab.file == nil {
+                        Text(review.source.short+" → "+review.target.short).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(tab.reviewMismatch ? "Selection changed · Compare again" : "Committed changes only")
+                            .foregroundStyle(.secondary)
+                    } else if tab.file == nil {
                         Button("Jump to HEAD") { if let c = snapshot.commits.first(where: { $0.id == snapshot.current.oid }) { tab.search = ""; tab.select(c) } }
                         Spacer()
                         if snapshot.commits.count == tab.limit && tab.limit < 10000 {
@@ -438,7 +460,7 @@ struct Details: View {
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
             VStack(alignment:.leading,spacing:10) {
-                if let c = tab.comparison {
+                if let c = tab.comparison, tab.selection == nil {
                     Text("Branch comparison").font(.subheadline).foregroundStyle(.secondary)
                     Text(c.source.short+" → "+c.target.short).font(.title3.bold())
                     Text("\(c.count) incoming commits · Since common base").foregroundStyle(.secondary)
@@ -492,6 +514,7 @@ struct Details: View {
                 // Not .disabled, which would dim the list on every quick load.
                 .allowsHitTesting(!tab.reading)
                 .onChange(of:tab.id) { filter = "" }
+                .onChange(of:tab.comparison?.source) { filter = "" }
         }
     }
 }

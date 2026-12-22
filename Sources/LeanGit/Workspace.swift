@@ -102,6 +102,37 @@ struct HistoryFilter: Sendable {
     var source = ""
     var destination = ""
     var comparison: Comparison?
+    private var reviewTargets: [String:String] = [:]
+    func reviewTarget(_ ref:Reference) -> Reference? {
+        snapshot?.reviewTarget(for:ref, remembered:reviewTargets[ref.name])
+    }
+    func review(_ ref:Reference) {
+        guard let target = reviewTarget(ref) else { return }
+        source = ref.name
+        destination = target.name
+        compare(remember:false)
+    }
+    func allChanges() {
+        guard let comparison else { return }
+        reviewJob?.cancel()
+        staleJob?.cancel()
+        closePatch()
+        selection = nil
+        changes = comparison.files
+        error = nil
+        reading = false
+    }
+    func endComparison() {
+        if let snap = snapshot, let tip = snap.commits.first(where:{ $0.id == snap.current.oid }) ?? snap.commits.first {
+            select(tip)
+        } else {
+            startReview()
+            staleJob?.cancel()
+            selection = nil
+            changes = []
+            reading = false
+        }
+    }
     var stale = false
     var changes: [Change] = []
     var file: Change?
@@ -157,6 +188,7 @@ struct HistoryFilter: Sendable {
     init(path: String) {
         repo = Repository(path)
         expanded = Set(UserDefaults.standard.stringArray(forKey:"folders."+repo.path) ?? [])
+        reviewTargets = UserDefaults.standard.dictionary(forKey:"reviewTargets."+repo.path) as? [String:String] ?? [:]
         destination = UserDefaults.standard.string(forKey: "target."+repo.path) ?? ""
         working.tab = self
     }
@@ -177,11 +209,15 @@ struct HistoryFilter: Sendable {
     }
 
     var branches: [Reference] { snapshot?.branches ?? [] }
-    var selectedRef: Reference? { branches.first { $0.name == source } }
-    var targetRef: Reference? { branches.first { $0.name == destination } }
+    var selectedRef: Reference? { snapshot?.branch(named:source) }
+    var targetRef: Reference? { snapshot?.branch(named:destination) }
+    var reviewMismatch:Bool {
+        guard let comparison else { return false }
+        return source != comparison.source.name || destination != comparison.target.name
+    }
     var canCompare: Bool { source != destination && selectedRef != nil && targetRef != nil }
-    var before: String? { if let comparison { return comparison.base }; return selection?.parents.first }
-    var after: String? { comparison?.source.oid ?? selection?.id }
+    var before: String? { if selection == nil, let comparison { return comparison.base }; return selection?.parents.first }
+    var after: String? { selection?.id ?? comparison?.source.oid }
 
     func activate() {
         guard !active else { return }
@@ -271,8 +307,7 @@ struct HistoryFilter: Sendable {
                         } ?? result.refs.first { $0.local && $0.name != source }?.name ?? ""
                     }
                 }
-                if snapshot?.current != result.current || snapshot?.trees != result.trees ||
-                    snapshot?.refs != result.refs || snapshot?.commits.map(\.id) != result.commits.map(\.id) {
+                if snapshot?.generation != result.generation {
                     snapshot = result
                 }
                 if selection == nil, comparison == nil, !reading,
@@ -300,19 +335,18 @@ struct HistoryFilter: Sendable {
         search = ""
         select(commit)
     }
-    private func startReview() {
+    private func startReview(keepingComparison:Bool = false) {
         reviewJob?.cancel()
         closePatch()
         error = nil
-        stale = false
-        comparison = nil
+        if !keepingComparison { stale = false; comparison = nil }
     }
-    func select(_ commit: Commit) {
+    func select(_ commit: Commit, inComparison:Bool = false) {
         let now = ContinuousClock.now
         // A held arrow key should not launch Git for every row it passes.
         let burst = lastSelect.map { now - $0 < .milliseconds(120) } ?? false
         lastSelect = now
-        startReview()
+        startReview(keepingComparison:inComparison)
         selection = commit
         let before = commit.parents.first, after = commit.id
         if let files = Self.cache.files(repo,before,after) {
@@ -350,19 +384,27 @@ struct HistoryFilter: Sendable {
             }
         }
     }
-    func compare() {
+    func compare(remember:Bool = true) {
         guard canCompare, let from = selectedRef, let to = targetRef else { return }
         changesOpen = false
         startReview()
         staleJob?.cancel()
         changes = []
         reading = true
-        UserDefaults.standard.set(to.name, forKey: "target."+repo.path)
         selection = nil
         reviewJob = Task { [weak self, repo] in
             do {
                 let review = try await read { try repo.compare(from, into: to) }
                 guard let self else { return }
+                if remember {
+                    reviewTargets[from.name] = to.name
+                    if ProcessInfo.processInfo.environment["LEANGIT_FIXTURES"] == nil {
+                        UserDefaults.standard.set(reviewTargets,forKey:"reviewTargets."+repo.path)
+                        if from.name == snapshot?.current.branch {
+                            UserDefaults.standard.set(to.name,forKey:"target."+repo.path)
+                        }
+                    }
+                }
                 comparison = review
                 changes = review.files
                 stale = review.outdated(in: snapshot?.refs ?? [])
@@ -415,8 +457,8 @@ struct HistoryFilter: Sendable {
     }
     private func preloadFiles() {
         preload { tab in
-            guard let id = tab.selection?.id, let commits = tab.historyFilter?.snapshot.commits ?? tab.snapshot?.commits else { return }
-            let order = tab.historyFilter?.indexes ?? Array(commits.indices)
+            guard let id = tab.selection?.id, let commits = tab.comparison?.incoming ?? tab.historyFilter?.snapshot.commits ?? tab.snapshot?.commits else { return }
+            let order = (tab.comparison == nil ? tab.historyFilter?.indexes : nil) ?? Array(commits.indices)
             guard let i = order.firstIndex(where:{ commits[$0].id == id }) else { return }
             for commit in [i+1,i-1].filter(order.indices.contains).map({ commits[order[$0]] }) {
                 let repo = tab.repo, before = commit.parents.first
@@ -465,6 +507,7 @@ struct HistoryFilter: Sendable {
     func findCommit() {
         changesOpen = false
         closePatch()
+        if comparison != nil { endComparison() }
         findRequested = true
     }
 }

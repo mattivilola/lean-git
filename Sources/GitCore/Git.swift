@@ -185,7 +185,7 @@ public struct Repository: Hashable, Sendable {
     func history(tips: [String], count: Int, topological: Bool = true) throws -> [Commit] {
         let data = try run(["log","--no-show-signature","--no-notes","--no-decorate"] + (topological ? ["--topo-order"] : []) +
                            ["--format=%H%x00%P%x00%an%x00%at%x00%s","-z","-n",String(count)] + tips + ["--"])
-        return try Commit.parse(data)
+        return data.isEmpty ? [] : try Commit.parse(data)
     }
 
     public func compare(_ source: Reference, into target: Reference) throws -> Comparison {
@@ -195,10 +195,19 @@ public struct Repository: Hashable, Sendable {
             throw GitFailure("No unique merge base. Check for shallow, unrelated or criss-cross history.")
         }
         let base = String(first)
-        let count = try text(["rev-list","--count",target.oid+".."+source.oid,"--"])
+        // One bounded walk supplies both the list and total on ordinary agent branches.
+        let range = target.oid+".."+source.oid
+        let incoming = try history(tips:[range],count:301)
+        var count = incoming.count
+        if count > 300 {
+            guard let total = Int(try text(["rev-list","--count",range,"--"])), total >= count else {
+                throw GitFailure("Incomplete incoming history. Refresh the review.")
+            }
+            count = total
+        }
         let files = try changes(from: base, to: source.oid)
         try validate([source, target])
-        return Comparison(source: source, target: target, base: base, count: Int(count) ?? 0, files: files)
+        return Comparison(source: source, target: target, base: base, count: count, incoming: Array(incoming.prefix(300)), files: files)
     }
 
     public func validate(_ pair: [Reference]) throws {

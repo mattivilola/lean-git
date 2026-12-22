@@ -70,8 +70,7 @@ struct Rows: NSViewRepresentable {
             let changedFile = old.file?.id != next.file?.id
             let changed = !initialized || changedTab || changedFile || old.query != next.query ||
                 old.lines.count != next.lines.count ||
-                old.snapshot.commits.count != next.snapshot.commits.count || old.snapshot.current != next.snapshot.current ||
-                old.snapshot.refs != next.snapshot.refs
+                old.snapshot.generation != next.snapshot.generation
             model = next
             if changed {
                 let top = table.rows(in: table.visibleRect).location

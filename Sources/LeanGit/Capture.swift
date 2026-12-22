@@ -113,7 +113,7 @@ import ScreenCaptureKit
         return v.isEmpty ? "unavailable" : String(format:"n=%d median %.2f p95 %.2f max %.2f ms",v.count,v[v.count/2],v[Int(ceil(Double(v.count)*0.95))-1],v.last!)
     }
     var results = [String(format:"Workspace init to first files (100ms sampling): %.1f ms",launch)]
-    work.active?.closePatch()
+    work.active?.endComparison()
     try? await Task.sleep(for:.milliseconds(200))
     results.append(String(format:"Single loaded repo after captures: %.1f MB",footprint()))
     var scroll = [Double]()

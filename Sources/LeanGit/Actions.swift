@@ -41,7 +41,11 @@ extension Session {
 
     func mergePreview(_ from:Reference,_ to:Reference) {
         guard busy == nil, from.local, to.local, from.name != to.name else { return }
-        if let comparison, comparison.source.name == from.name, comparison.target.name == to.name,
+        if let comparison, comparison.source.name != from.name || comparison.target.name != to.name {
+            error = "Finish this review or compare the new branches before merging."
+            return
+        }
+        if let comparison,
            (stale || comparison.source != from || comparison.target != to) {
             error = "Refresh this outdated comparison before merging."
             return

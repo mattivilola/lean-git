@@ -84,6 +84,7 @@ public struct Comparison: Sendable {
     public let source, target: Reference
     public let base: String
     public let count: Int
+    public let incoming: [Commit]
     public let files: [Change]
     public func outdated(in refs: [Reference]) -> Bool {
         !refs.contains(source) || !refs.contains(target)
@@ -91,6 +92,17 @@ public struct Comparison: Sendable {
 }
 
 public struct Snapshot: Sendable {
+    /// Preserved by value copies and cache hits. A new graph needs a fresh table even with the same row count.
+    public let generation = UUID()
+    private let byName: [String: Reference]
+    public func branch(named name:String) -> Reference? { byName[name] }
+    public func reviewTarget(for source:Reference, remembered:String?) -> Reference? {
+        guard source.local || source.remote else { return nil }
+        if let remembered, let target = byName[remembered], target != source { return target }
+        guard let currentName = current.branch, let target = byName[currentName],
+              target.oid == current.oid, target != source else { return nil }
+        return target
+    }
     public let current: Checkout
     public let trees: [Checkout]
     public let refs: [Reference]
@@ -109,6 +121,7 @@ public struct Snapshot: Sendable {
         self.commits = commits
         let local = refs.filter(\.local), remote = refs.filter(\.remote)
         branches = local + remote
+        byName = Dictionary(branches.map { ($0.name,$0) }, uniquingKeysWith: { first,_ in first })
         localCount = local.count
         locals = BranchFolders(local)
         remotes = BranchFolders(remote)
