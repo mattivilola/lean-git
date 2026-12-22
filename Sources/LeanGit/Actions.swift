@@ -63,7 +63,8 @@ extension Session {
     }
     var currentBranch: Reference? {
         guard let current = snapshot?.current else { return nil }
-        return branches.first { $0.name == current.branch && $0.oid == current.oid }
+        guard let name = current.branch, let ref = snapshot?.branch(named:name), ref.oid == current.oid else { return nil }
+        return ref
     }
     func fetchCurrent() {
         guard let branch = currentBranch else { return }

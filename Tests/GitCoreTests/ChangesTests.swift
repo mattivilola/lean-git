@@ -419,9 +419,13 @@ private func working(_ edits:[Edit]) -> WorkingCopy {
     try f.write("loose","loose")
     let index = try f.index()
     let (result,calls) = try traced { try repo.overview() }
-    #expect(calls.count == 2,"\(calls)")
+    #expect(calls.count == 1,"\(calls)")
     #expect(result == Overview(files:2,conflicts:false,tracking:Tracking(upstream:"origin/master",ahead:1,behind:0,gone:false)))
     #expect(try f.index() == index)
+    try f.advance("refs/remotes/origin/master")
+    #expect(try repo.overview().tracking == Tracking(upstream:"origin/master",ahead:1,behind:1,gone:false))
+    try f.git("update-ref","-d","refs/remotes/origin/master")
+    #expect(try repo.overview().tracking == Tracking(upstream:"origin/master",ahead:0,behind:0,gone:true))
     try f.git("switch","--detach")
     #expect(throws:GitFailure.self) { try repo.overview() }
 }

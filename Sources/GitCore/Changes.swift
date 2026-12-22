@@ -46,7 +46,10 @@ struct WorkingStatus {
     let index: Set<Data>
     let submodules: Bool
 
-    init(_ raw:Data) throws {
+    let tracking: Tracking?
+    init(_ raw:Data, includeTracking:Bool = false) throws {
+        var upstream:String?
+        var counts:(Int,Int)?
         var oid = "", head = ""
         var tracked = [(path:Data,edits:[Edit])](), untracked = [Edit]()
         var index = Set<Data>(), submodules = false
@@ -68,6 +71,16 @@ struct WorkingStatus {
                 let header = String(decoding:row,as:UTF8.self)
                 if header.hasPrefix("# branch.oid ") { oid = String(header.dropFirst(13)) }
                 if header.hasPrefix("# branch.head ") { head = String(header.dropFirst(14)) }
+                if includeTracking, header.hasPrefix("# branch.upstream ") {
+                    upstream = String(header.dropFirst("# branch.upstream ".count))
+                }
+                if includeTracking, header.hasPrefix("# branch.ab ") {
+                    let values = header.dropFirst("# branch.ab ".count).split(separator:" ")
+                    guard values.count == 2, values[0].first == "+", values[1].first == "-",
+                          let ahead = Int(values[0].dropFirst()), let behind = Int(values[1].dropFirst()),
+                          ahead >= 0, behind >= 0 else { throw GitFailure("Incomplete upstream counts.") }
+                    counts = (ahead,behind)
+                }
             case UInt8(ascii:"1"):
                 let f = try fields(9)
                 let file = try name(f[8])
@@ -92,6 +105,8 @@ struct WorkingStatus {
         try requireState(head != "(detached)" && head != "(null)","Choose a local branch first.")
         try requireState(oid != "(initial)","Make the first commit in Git before reviewing changes here.")
         try requireState(isObjectID(oid) && !head.isEmpty,"Incomplete status response.")
+        // With --ahead-behind, a named upstream without an ab record is gone.
+        tracking = upstream.map { Tracking(upstream:$0,ahead:counts?.0 ?? 0,behind:counts?.1 ?? 0,gone:counts == nil) }
         branch = Reference(name:"refs/heads/"+head,oid:oid)
         // Status lists conflicts after other entries. Keep one list in path order.
         edits = tracked.sorted { $0.path.lexicographicallyPrecedes($1.path) }.flatMap(\.edits) + untracked
@@ -213,9 +228,10 @@ extension Repository {
                            stagedPatchComplete:patch.count <= stagedPatchLimit,index:status.index,submodules:status.submodules)
     }
 
-    private func workingStatus() throws -> WorkingStatus {
-        try WorkingStatus(run(["status","--no-renames","--porcelain=v2","--branch","--no-ahead-behind",
-                               "-z","-uall","--ignore-submodules=none"]))
+    private func workingStatus(includeTracking:Bool = false) throws -> WorkingStatus {
+        try WorkingStatus(run(["status","--no-renames","--porcelain=v2","--branch",
+                               includeTracking ? "--ahead-behind" : "--no-ahead-behind",
+                               "-z","-uall","--ignore-submodules=none"]),includeTracking:includeTracking)
     }
 
     /// Nil when the branch has no upstream.
@@ -240,8 +256,8 @@ extension Repository {
     }
 
     public func overview() throws -> Overview {
-        let status = try workingStatus()
-        return Overview(files:status.edits.files,conflicts:status.edits.hasConflicts,tracking:try tracking(status.branch))
+        let status = try workingStatus(includeTracking:true)
+        return Overview(files:status.edits.files,conflicts:status.edits.hasConflicts,tracking:status.tracking)
     }
 
     public func preview(_ edit:Edit, in copy:WorkingCopy) throws -> EditPreview {
