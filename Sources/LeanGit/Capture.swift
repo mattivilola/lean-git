@@ -183,7 +183,7 @@ import ScreenCaptureKit
         }
         return status == 0 ? Double(info.ri_phys_footprint)/1e6 : -1
     }
-    var timing = [String:Double]()
+    var timing = ["view_task_ms":Double(elapsed())]
     for _ in 0..<1500 {
         if let snap = session.snapshot, let t = NSApp.windows.compactMap({table($0.contentView)}).first {
             t.window?.displayIfNeeded()
@@ -198,6 +198,11 @@ import ScreenCaptureKit
         try? await Task.sleep(for:.milliseconds(10))
     }
     guard timing["files_ms"] != nil else { return }
+    if let read = session.firstRead {
+        timing["read_start_ms"] = (read.start.timeIntervalSince1970-begin)*1000
+        timing["graph_ready_ms"] = (read.ready.timeIntervalSince1970-begin)*1000
+        timing["graph_delivery_ms"] = (read.delivered.timeIntervalSince1970-begin)*1000
+    }
     try? await Task.sleep(for:.seconds(2))
     timing["MB"] = mb()
     if let seconds = Int(env["LEANGIT_IDLE"] ?? ""), seconds > 0 {

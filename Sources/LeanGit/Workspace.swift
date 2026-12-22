@@ -185,6 +185,8 @@ struct HistoryFilter: Sendable {
     let working = WorkingChanges()
     var changesOpen = false
     @ObservationIgnored var refreshes = 0
+    @ObservationIgnored var firstRead: (start:Date,ready:Date,delivered:Date)?
+    typealias FileRead = Task<[Change],Error>
     init(path: String) {
         repo = Repository(path)
         expanded = Set(UserDefaults.standard.stringArray(forKey:"folders."+repo.path) ?? [])
@@ -246,22 +248,35 @@ struct HistoryFilter: Sendable {
         guard active, NSApp?.isHidden != true else { return }
         debounce?.cancel()
         debounce = nil
-        working.refresh(urgently:force)
+        // The first status walk can visit every file in a large checkout. Let history go first.
+        let opening = snapshot == nil
+        if !opening || force { working.refresh(urgently:force) }
         if loading { refreshAgain = true; return }
         loading = true
         refreshes += 1
         let count = limit, cached = force ? nil : snapshot
         // Start Git reads immediately, even while AppKit is still constructing the first window.
         let worker = Task.detached(priority:.userInitiated) { [repo] in
-            try await repo.workspace(count:count,cached:cached)
+            let start = Date()
+            let data = try await repo.workspace(count:count,cached:cached)
+            let graph = data.0
+            // Start the inspector read while AppKit is still building the window. Never hold
+            // up the graph for a large diff and never read a moving symbolic HEAD here.
+            let initial = opening ? graph.commits.first(where:{ $0.id == graph.current.oid }) ?? graph.commits.first : nil
+            let files = initial.map { commit in
+                Task.detached(priority:.userInitiated) {
+                    try repo.changes(from:commit.parents.first,to:commit.id)
+                }
+            }
+            return (data, files, start, Date())
         }
         refreshJob = Task { [weak self] in
             do {
-                let (result, pending, branchSaves, paths, inProgress) = try await withTaskCancellationHandler {
+                let ((result, pending, branchSaves, paths, inProgress), initialFiles, start, ready) = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: { worker.cancel() }
-                try Task.checkCancellation()
-                guard let self else { return }
+                guard !Task.isCancelled, let self else { initialFiles?.cancel(); return }
+                if opening { firstRead = (start,ready,Date()) }
                 if watch == nil || watched != paths {
                     watched = paths
                     watch = Watch(paths,ignoring:paths.flatMap { [$0+"/objects/",$0+"/logs/"] }) { [weak self] in
@@ -312,8 +327,9 @@ struct HistoryFilter: Sendable {
                 }
                 if selection == nil, comparison == nil, !reading,
                    let first = result.commits.first(where: { $0.id == result.current.oid }) ?? result.commits.first {
-                    select(first)
-                }
+                    select(first,prefetched:initialFiles)
+                } else { initialFiles?.cancel() }
+                if opening && !force { working.refresh() }
             } catch {
                 if Task.isCancelled { return }
                 self?.error = error.localizedDescription
@@ -341,7 +357,7 @@ struct HistoryFilter: Sendable {
         error = nil
         if !keepingComparison { stale = false; comparison = nil }
     }
-    func select(_ commit: Commit, inComparison:Bool = false) {
+    func select(_ commit: Commit, inComparison:Bool = false, prefetched:FileRead? = nil) {
         let now = ContinuousClock.now
         // A held arrow key should not launch Git for every row it passes.
         let burst = lastSelect.map { now - $0 < .milliseconds(120) } ?? false
@@ -350,6 +366,7 @@ struct HistoryFilter: Sendable {
         selection = commit
         let before = commit.parents.first, after = commit.id
         if let files = Self.cache.files(repo,before,after) {
+            prefetched?.cancel()
             staleJob?.cancel()
             changes = files
             reading = false
@@ -367,8 +384,16 @@ struct HistoryFilter: Sendable {
         reading = true
         reviewJob = Task { [weak self, repo] in
             do {
-                if burst { try await Task.sleep(for:.milliseconds(80)) }
-                let files = try await read { try repo.changes(from: before, to: after) }
+                let files: [Change]
+                if let prefetched {
+                    files = try await withTaskCancellationHandler {
+                        try await prefetched.value
+                    } onCancel: { prefetched.cancel() }
+                    try Task.checkCancellation()
+                } else {
+                    if burst { try await Task.sleep(for:.milliseconds(80)) }
+                    files = try await read { try repo.changes(from: before, to: after) }
+                }
                 guard let self else { return }
                 staleJob?.cancel()
                 Self.cache.store(files:files,repo,before,after)

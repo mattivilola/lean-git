@@ -113,18 +113,22 @@ struct WorkspaceView: View {
             if let tab = work.active {
                 tabs
                 Divider()
-                HSplitView {
-                    if sidebar { Sidebar(tab:tab,work:work).frame(minWidth:172,idealWidth:212,maxWidth:238) }
-                    if tab.changesOpen {
-                        ChangesPanel(tab:tab).id(tab.id).frame(minWidth:651,maxWidth:.infinity)
-                    } else {
-                        History(split:$split,tab:tab).frame(minWidth:445,maxWidth:.infinity)
-                        if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
+                if tab.snapshot == nil && tab.error == nil {
+                    DelayedProgress(label:"Opening "+tab.repo.name).frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else {
+                    HSplitView {
+                        if sidebar { Sidebar(tab:tab,work:work).frame(minWidth:172,idealWidth:212,maxWidth:238) }
+                        if tab.changesOpen {
+                            ChangesPanel(tab:tab).id(tab.id).frame(minWidth:651,maxWidth:.infinity)
+                        } else {
+                            History(split:$split,tab:tab).frame(minWidth:445,maxWidth:.infinity)
+                            if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
+                        }
+                    }.sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
+                    if showStatusBar {
+                        Divider()
+                        StatusBar(tab:tab)
                     }
-                }.sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
-                if showStatusBar {
-                    Divider()
-                    StatusBar(tab:tab)
                 }
             } else {
                 ContentUnavailableView {
