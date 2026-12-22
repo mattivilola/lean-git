@@ -44,6 +44,7 @@ public struct Repository: Hashable, Sendable {
         child.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "LC_ALL": "C",
                              "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": ""]
         if interactive {
+            guard ProcessInfo.processInfo.environment["LEANGIT_PROFILE"] == nil else { throw GitFailure("Read-only profile session.") }
             child.currentDirectoryURL = URL(filePath:path)
             child.arguments = ["--no-pager","-c","color.ui=false",
                                "-c","core.fsmonitor=false","-c","submodule.recurse=false"] + arguments

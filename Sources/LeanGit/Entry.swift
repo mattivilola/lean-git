@@ -22,7 +22,8 @@ import GitCore
                 .task {
                     delegate.workspace = work
                     updates.start()
-                    await captureIfRequested(work)
+                    if ProcessInfo.processInfo.environment["LEANGIT_PROFILE"] != nil { await profileCheckout(work) }
+                    else { await captureIfRequested(work) }
                 }
         }
         .defaultSize(width: 1380,height: 840)

@@ -117,3 +117,54 @@ import ScreenCaptureKit
     results.append(String(format:"30 second foreground quiet sample (app only): %.3f%%",pct))
     return results.joined(separator:"\n")
 }
+
+/// Opt-in local profiling. Record aggregate timing and footprint only.
+@MainActor func profileCheckout(_ work: Workspace) async {
+    let env = ProcessInfo.processInfo.environment
+    guard work.demo != nil, let session = work.active, let output = env["LEANGIT_PROFILE"],
+          let begin = Double(env["LEANGIT_BEGIN"] ?? "") else { return }
+    defer { NSApplication.shared.terminate(nil) }
+    func elapsed() -> Int { Int((Date().timeIntervalSince1970-begin)*1000) }
+    func table(_ view:NSView?) -> NSTableView? {
+        guard let view else { return nil }
+        if let t = view as? NSTableView, let rows = t.delegate as? Rows.Coordinator,
+           rows.model.tab === session, t.numberOfRows > 0 { return t }
+        for child in view.subviews { if let t = table(child) { return t } }
+        return nil
+    }
+    func mb() -> Double {
+        var info = rusage_info_v4()
+        let status = withUnsafeMutablePointer(to:&info) {
+            $0.withMemoryRebound(to:rusage_info_t?.self,capacity:1) { proc_pid_rusage(getpid(),RUSAGE_INFO_V4,$0) }
+        }
+        return status == 0 ? Double(info.ri_phys_footprint)/1e6 : -1
+    }
+    var timing = [String:Double]()
+    for _ in 0..<1500 {
+        if let snap = session.snapshot, let t = NSApp.windows.compactMap({table($0.contentView)}).first {
+            t.window?.displayIfNeeded()
+            timing["table_ms"] = timing["table_ms"] ?? Double(elapsed())
+            if session.selection != nil && !session.reading && session.error == nil {
+                timing["files_ms"] = Double(elapsed())
+                timing["refs"] = Double(snap.refs.count)
+                timing["rows"] = Double(t.numberOfRows)
+                break
+            }
+        }
+        try? await Task.sleep(for:.milliseconds(10))
+    }
+    guard timing["files_ms"] != nil else { return }
+    try? await Task.sleep(for:.seconds(2))
+    timing["MB"] = mb()
+    if let seconds = Int(env["LEANGIT_IDLE"] ?? ""), seconds > 0 {
+        for phase in ["active","hidden"] {
+            if phase == "hidden" { NSApp.hide(nil) }
+            try? await Task.sleep(for:.seconds(2))
+            let start = elapsed(), cpu = clock()
+            try? await Task.sleep(for:.seconds(seconds))
+            timing[phase+"_cpu"] = Double(clock()-cpu)/Double(CLOCKS_PER_SEC)*100000/Double(elapsed()-start)
+            timing[phase+"_MB"] = mb()
+        }
+    }
+    try? JSONSerialization.data(withJSONObject:timing,options:.sortedKeys).write(to:URL(filePath:output),options:.withoutOverwriting)
+}
