@@ -5,7 +5,9 @@
 
 **Review branches, merge work and keep your checkout.** Lean Git is a native macOS Git client for developers working across several repositories and linked worktrees. It uses Swift, AppKit, SwiftUI and your installed Git. It works with private repositories and requires no Lean Git account.
 
-[Download for Mac](https://github.com/mattivilola/lean-git/releases/latest/download/LeanGit.zip) · [Release notes](https://github.com/mattivilola/lean-git/releases) · [Safety and recovery](docs/recovery.md) · [Benchmarks](Benchmarks/RESULTS.md)
+[leangit.com](https://leangit.com/) · [Download for Mac](https://github.com/mattivilola/lean-git/releases/latest/download/LeanGit.zip) · [Release notes](https://github.com/mattivilola/lean-git/releases) · [Safety and recovery](docs/recovery.md) · [Benchmarks](Benchmarks/RESULTS.md)
+
+[![Donate to Lean Git on Buy Me a Coffee](.github/donate.svg)](https://buymeacoffee.com/mattivilola)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brand/marketing/screenshots/review.png">
