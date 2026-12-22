@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40" role="img" aria-labelledby="title">
+  <title id="title">Donate</title>
+  <rect x=".5" y=".5" width="119" height="39" rx="11" fill="#f3faff" stroke="#aec5dd"/>
+  <g transform="translate(17 10) scale(1.25)" shape-rendering="crispEdges">
+    <path fill="#cb2852" d="M2 2h5v1h2V2h5v2h2v5h-2v2h-2v2h-2v2H6v-2H4v-2H2V9H0V4h2z"/>
+    <path fill="#ff5272" d="M2 2h5v2h2V2h5v2h1v4h-2v2h-2v2H9v2H7v-2H5v-2H3V8H1V4h1z"/>
+    <path fill="#ffb5be" d="M3 4h3v1H4v2H3z"/>
+  </g>
+  <text x="46" y="26" fill="#0a214c" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="16">Donate</text>
+</svg>
