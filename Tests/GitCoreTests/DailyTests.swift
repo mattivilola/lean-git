@@ -159,3 +159,19 @@ import Testing
     #expect(try repo.headRef() == snapshot.branch)
     #expect(try repo.workingCopy().stagedPatch == snapshot.stagedPatch)
 }
+
+@Test func repositoryTabOrder() {
+    struct Tab:Identifiable { let id: Int }
+    var tabs = (1...7).map(Tab.init)
+    RepositoryOrder.move(&tabs,id:1,relativeTo:7,after:true)
+    #expect(tabs.map(\.id) == [2,3,4,5,6,7,1])
+    RepositoryOrder.move(&tabs,id:5,relativeTo:2,after:false)
+    #expect(tabs.map(\.id) == [5,2,3,4,6,7,1])
+    RepositoryOrder.move(&tabs,id:2,relativeTo:6,after:false)
+    #expect(tabs.map(\.id) == [5,3,4,2,6,7,1])
+    RepositoryOrder.move(&tabs,id:7,relativeTo:3,after:true)
+    for (a,b) in [(7,7),(99,2),(4,88),(7,4)] {
+        RepositoryOrder.move(&tabs,id:a,relativeTo:b,after:false)
+    }
+    #expect(tabs.map(\.id) == [5,3,7,4,2,6,1])
+}

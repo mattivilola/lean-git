@@ -163,37 +163,7 @@ struct WorkspaceView: View {
             Button("OK") { work.openError = nil }
         } message: { Text(work.openError ?? "") }
     }
-    private var tabs: some View {
-        HStack(spacing:4) {
-            ScrollViewReader { reader in
-                ScrollView(.horizontal) {
-                    HStack(spacing:4) {
-                        ForEach(work.tabs) { tab in
-                            let active = work.active === tab
-                            HStack(spacing:9) {
-                                Button {
-                                    work.focus(tab)
-                                } label: {
-                                    HStack {
-                                        Image(systemName:"arrow.triangle.branch").foregroundStyle(active ? LeanBrand.accent : .secondary)
-                                        Text(tab.repo.name).fontWeight(active ? .semibold : .regular)
-                                        if work.tabs.filter({ $0.repo.name == tab.repo.name }).count > 1 {
-                                            Text(URL(filePath:tab.repo.path).deletingLastPathComponent().lastPathComponent).foregroundStyle(.secondary)
-                                        }
-                                    }.contentShape(Rectangle())
-                                }
-                                Button("Close",systemImage:"xmark") { work.close(tab) }.labelStyle(.iconOnly).font(.caption2).foregroundStyle(.secondary)
-                            }.buttonStyle(.plain).padding(.horizontal,11).frame(height:30)
-                                .background(active ? LeanBrand.accent.opacity(0.13) : Color.clear,in:.rect(cornerRadius:8))
-                                .id(tab.id).help(tab.repo.path)
-                        }
-                    }
-                }.scrollIndicators(.hidden)
-                    .onChange(of:work.active?.id,initial:true) { _,id in if let id { reader.scrollTo(id) } }
-            }
-            Button("Open repository",systemImage:"plus") { work.choose() }.labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal,9)
-        }.padding(.horizontal,9).frame(height:41).background(.background)
-    }
+    private var tabs: some View { RepositoryTabs(work:work) }
 }
 
 struct Sidebar: View {

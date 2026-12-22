@@ -1,5 +1,6 @@
 Lean Git 0.3.0 adds everyday Git workflows for Apple silicon Macs running macOS 26 or later.
 
+- Drag repository tabs to reorder them. The new order is remembered on your Mac.
 - Group local and remote branches into folders. Search closed folders or pick a source and destination by name.
 - Review working files, stage or unstage files and text hunks, inspect the staged patch and commit.
 - Create a branch, save changes in a branch-local stash and restore from Recovery.

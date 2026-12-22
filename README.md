@@ -22,6 +22,8 @@ This is an early preview. Start with a trusted checkout. Hooks, filters and cred
 
 ## Navigate large repositories
 
+Drag a repository tab to the left or right half of another tab to insert it before or after that tab. A blue line marks the drop position. Right-click a tab for **Move Tab Left** or **Move Tab Right**. The order is saved on your Mac. Reordering keeps the selected checkout, patch and draft in place and updates the ⌘1–9 shortcuts.
+
 Local and remote branches use collapsible folders. For example, `feature/editor/selection` appears under **feature → editor**. Each remote has its own folder. The sidebar remembers expanded folders per checkout and reveals the current branch on open. Filter by any part of the full branch name to search inside closed folders. Use the searchable source and destination pickers to compare branches without opening the whole tree.
 
 ## Review and merge
