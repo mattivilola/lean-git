@@ -13,6 +13,7 @@ struct ResolutionPanel: View {
     @State private var scanned = -1
     @State private var controller = ResultEditor()
     @State private var whole = false
+    @State private var revealNext = false
 
     private func edit(_ value:String) {
         result = value
@@ -25,6 +26,7 @@ struct ResolutionPanel: View {
     private func choose(_ side:ConflictBlock.Choice) {
         guard scanned == revision, let block, let editor = controller.view,
               editor.string.utf8.elementsEqual(result.utf8) else { return }
+        revealNext = true
         editor.window?.makeFirstResponder(editor)
         editor.breakUndoCoalescing()
         editor.insertText(block.replacement(side),replacementRange:block.range)
@@ -32,8 +34,9 @@ struct ResolutionPanel: View {
         controller.history.setActionName("Resolve Conflict")
     }
     private func jump(_ delta:Int) {
+        guard let blocks, blocks.indices.contains(index+delta), scanned == revision else { return }
         index += delta
-        if let block { controller.view?.scrollRangeToVisible(block.range) }
+        controller.highlight(blocks[index].range,reveal:true)
     }
     @State private var failure:String?
     @State private var working = false
@@ -131,6 +134,8 @@ struct ResolutionPanel: View {
                 blocks = parsed
                 index = max(0,min(index,(parsed?.count ?? 0)-1))
                 scanned = token
+                controller.highlight(block?.range,reveal:revealNext)
+                revealNext = false
             }
             .alert("Abort this operation?",isPresented:$confirmAbort) {
                 Button("Cancel",role:.cancel) {}
@@ -158,21 +163,27 @@ struct ResolutionPanel: View {
                 HStack {
                     if base, let ancestor = block.ancestor { version("Base",ancestor,entire:false) }
                     else {
-                        version(left,block.current,entire:false)
-                        version(right,block.incoming,entire:false)
+                        ConflictSides(block:block,leftTitle:left,rightTitle:right)
                     }
                 }.id(index)
                 HStack {
                     Button("Previous conflict",systemImage:"chevron.left") { jump(-1) }
-                        .labelStyle(.iconOnly).disabled(index == 0)
+                        .keyboardShortcut(.upArrow,modifiers:[.command,.option])
+                        .help("Previous conflict (⌥⌘↑)").labelStyle(.iconOnly).disabled(index == 0)
                     Text("\(index+1) of \(blocks?.count ?? 0)").monospacedDigit()
                     Button("Next conflict",systemImage:"chevron.right") { jump(1) }
-                        .labelStyle(.iconOnly).disabled(index+1 >= (blocks?.count ?? 0))
+                        .keyboardShortcut(.downArrow,modifiers:[.command,.option])
+                        .help("Next conflict (⌥⌘↓)").labelStyle(.iconOnly).disabled(index+1 >= (blocks?.count ?? 0))
                     Spacer()
-                    Button(rebase ? "Use new base" : "Use current") { choose(.current) }
-                    Button(rebase ? "Use replayed" : "Use incoming") { choose(.incoming) }
-                    Button("Use both") { choose(.both) }.help("Insert left, then right")
-                }.disabled(scanned != revision || (base && block.ancestor != nil))
+                    Group {
+                        Button(rebase ? "Use new base" : "Use current") { choose(.current) }
+                            .keyboardShortcut("1",modifiers:[.command,.option]).help("Take the left side (⌥⌘1)")
+                        Button(rebase ? "Use replayed" : "Use incoming") { choose(.incoming) }
+                            .keyboardShortcut("2",modifiers:[.command,.option]).help("Take the right side (⌥⌘2)")
+                        Button("Use both") { choose(.both) }
+                            .keyboardShortcut("3",modifiers:[.command,.option]).help("Insert left, then right (⌥⌘3)")
+                    }.disabled(base && block.ancestor != nil)
+                }.disabled(scanned != revision)
             } else {
                 HStack {
                     if base, let ancestor = file.base { version("Base",ancestor) }
@@ -237,6 +248,7 @@ struct ResolutionPanel: View {
                     try repo.conflict(path,state:current)
                 }.value
                 file = loaded
+                revealNext = true
                 edit(loaded.working)
             } catch { failure = error.localizedDescription }
         }
@@ -251,6 +263,15 @@ private extension String {
 @MainActor private final class ResultEditor {
     weak var view:NSTextView?
     let history = UndoManager()
+
+    func highlight(_ range:NSRange?, reveal:Bool) {
+        guard let view, let layout = view.layoutManager else { return }
+        let length = view.string.utf16.count
+        layout.removeTemporaryAttribute(.backgroundColor,forCharacterRange:NSRange(location:0,length:length))
+        guard let range, NSMaxRange(range) <= length else { return }
+        layout.addTemporaryAttribute(.backgroundColor,value:LeanBrand.cobalt.withAlphaComponent(0.11),forCharacterRange:range)
+        if reveal { view.scrollRangeToVisible(NSRange(location:range.location,length:1)) }
+    }
 }
 
 private struct ResolutionText: NSViewRepresentable {
