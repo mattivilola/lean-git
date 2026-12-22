@@ -35,6 +35,20 @@ Local and remote branches use collapsible folders. For example, `feature/editor/
 
 ![Committed file diff in Lean Git](brand/marketing/screenshots/diff.png)
 
+## Trace and edit history
+
+Click a file and switch between **Unified** and **Side by side**. Choose **Blame & History** to find who last changed a line at the selected revision. Click an ID to open that commit, including commits outside the loaded graph. File history follows renames for up to 300 commits. For a deletion the viewer uses the earlier revision.
+
+![Line attribution in a synthetic Swift project](brand/marketing/screenshots/blame.png)
+
+Right-click another branch to merge it locally into your current branch or rebase your current branch onto it. Check the exact tips and replay order. Move commits or use **Fixup** to fold a change into its predecessor. Use **Repository** or the graph’s **…** menu to cherry-pick or revert a selected ordinary commit. Start with a clean checkout. Each action saves the original tip. Nothing is pushed.
+
+![Ordering three commits before a local rebase](brand/marketing/screenshots/rebase.png)
+
+For a paused operation, choose **Repository → Resolve & Continue**. Compare both sides and the common base, edit the result and save each resolved file to the index. During a rebase, the left side is the new base plus work already replayed. The right side is the commit being replayed. Review the index before continuing. Abort can discard manual edits. Read the [recovery guide](docs/recovery.md) first.
+
+![Comparing versions during an externally started merge](brand/marketing/screenshots/resolution.png)
+
 ## Everyday work
 
 | Action | Shortcut | What happens |
@@ -43,15 +57,16 @@ Local and remote branches use collapsible folders. For example, `feature/editor/
 | New Branch | ⇧⌘B | Create a local branch at the current commit without switching |
 | Fetch | ⇧⌘F | Refresh remote-tracking branches without pruning |
 | Pull or Push | ⇧⌘S | Review the destination, exact tip IDs and incoming or outgoing commits |
+| Resolve & Continue | ⇧⌘R | Review conflicts and resume a recognized local operation |
 | Refresh | ⌘R | Read local history and branches again |
 
-Select a file to inspect it. Stage or unstage the file, or choose a hunk from the patch. **Review Staged** shows what goes into the next commit. Type a message and choose **Commit Staged**. A failed hook leaves your draft in the current session. Reload the panel after editing files or changing the index elsewhere. Pause other writers while staging and committing.
+Select a file to inspect it. Stage or unstage the file, choose a hunk or click the plus or minus beside a changed line. Replacements have a removal and an addition. Check both. **Review Staged** shows what goes into the next commit. Type a message and choose **Commit Staged**. The clock menu beside the draft lets you reuse recent messages or amend the last non-merge commit. Amend changes the commit ID and keeps a local recovery ref. Avoid rewriting published commits. A failed hook leaves your draft in the current session. Reload the panel after editing files or changing the index elsewhere. Pause other writers while staging and committing.
 
 ![Staged patch, unstaged file and commit message in the Changes panel](brand/marketing/screenshots/changes.png)
 
 Use **Stash changes** to save work locally, including untracked files. Choose **Recovery → Restore Here** on the original branch with a clean checkout. Stashes and recovery refs remain available in Git.
 
-Sync uses a same-name upstream or proposes origin for a new branch. Review before publishing. Pull only fast-forwards a clean checkout. Divergent tips require manual reconciliation. Never retry a push with an uncertain outcome until you have fetched and reviewed the remote.
+Sync uses a same-name upstream or proposes origin for a new branch. Review before publishing. Pull only fast-forwards a clean checkout. For divergent tips, review a local merge or rebase first. Never retry a push with an uncertain outcome until you have fetched and reviewed the remote.
 
 ## Check activity and resource use
 
@@ -67,9 +82,10 @@ A save creates persistent local Git objects and a stash. Read [how recovery work
 
 ## Scope of this preview
 
-- Merge & Push needs a same-name upstream and matching local and remote tips. Conflicts, divergent histories and a target owned by another checkout require manual resolution.
+- Merge & Push needs a same-name upstream and matching local and remote tips. If its preview reports conflicts, open the destination, merge locally, resolve and review the push separately.
 - The graph starts with 300 rows and expands on demand to 10,000. Search covers loaded history. Merge commit details use the first parent. Renames appear as removal and addition.
-- History previews are limited to 2 MiB per file and clip lines over 8 KiB. Changes supports existing local branches with commits, up to 2 MiB per file and a 4 MiB staged patch. Partial staging is for ordinary text edits with up to 500 hunks. Renames appear as separate files. Use Git for large or unusual changes, submodules, LFS, resolving conflicts, rewriting history and creating the initial commit.
+- History previews are limited to 2 MiB per file and clip lines over 8 KiB. Changes supports existing local branches with commits, up to 2 MiB per file and a 4 MiB staged patch. Partial staging is for ordinary text edits with up to 500 hunks. Renames appear as separate files. Use a hunk for CRLF files or a missing final newline. Use Git for large or unusual changes, submodules, LFS and the initial commit.
+- Rebase handles up to 200 non-merge commits with a single merge base. For merge topology, skip, drop or reword, use Git. The editor supports regular UTF-8 conflicts up to 2 MiB per version. Finish externally started operations in the original tool.
 - Lean Git checks for changes before writes. Other programs can still race with Git. Inspect the result after hooks run or if any operation is interrupted.
 - Lean Git has no analytics. Update checks contact GitHub. Repository operations use your configured remotes.
 

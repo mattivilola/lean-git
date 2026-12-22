@@ -2,6 +2,21 @@
 
 Apple silicon, macOS 27.2.1, Swift 6.4 and Rust 1.98.1. Local development machine under variable load. These are engineering checks. Do not publish them as comparisons with other apps.
 
+## 0.4.0 · seven synthetic repositories
+
+Run `make capture` on macOS. This is one optimized development run on Apple silicon using the same 335-commit sample history in seven local repositories. Updates are off. The resource meter remains on during capture. These are app-process measurements. Git subprocesses are excluded from CPU and physical footprint.
+
+| Measurement | Result |
+|---|---:|
+| Workspace initialization to first files, one launch, 100 ms polling | 1166.9 ms |
+| App footprint after capturing the first repository | 72.4 MB |
+| Synchronous scroll and display, 75 calls | 0.84 ms median, 1.08 ms p95 |
+| Warm switches until the correct populated table appears, 30 samples | 58.18 ms median, 79.38 ms p95, 94.80 ms max |
+| App physical footprint after switching among seven repositories | 73.9 MB |
+| Quiet foreground interval, 30 seconds | 0.680% of one core |
+
+When returning to an open repository, Lean Git shows the cached graph immediately and schedules a local check after 220 ms. The tab timing measures presentation, excluding completion of that check. The launch figure excludes process startup. A preceding 0.4.0 run with immediate refresh measured 132.00 ms median and 161.49 ms p95 for tab switching, 96.0 MB with seven tabs and 0.118% foreground CPU. These short runs vary with system load. They do not establish a general speedup, battery result or comparison with another client.
+
 ## Release preview · 0.2.0
 
 The optimized 0.2.0 development bundle uses the release UI and Git engine, with Sparkle disabled. Run `make capture` on macOS to reproduce this workload. Seven local repositories share a synthetic history of 335 commits. The capture harness keeps the status bar sampling even if the demo window is covered.

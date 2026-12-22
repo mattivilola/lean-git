@@ -124,7 +124,13 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     func activate() {
         guard !active else { return }
         active = true
-        refresh()
+        guard snapshot != nil else { refresh(); return }
+        // Render the cached graph immediately. Avoid starting and cancelling Git processes
+        // for every tab passed over during keyboard navigation.
+        debounce = Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(220)) } catch { return }
+            self?.refresh()
+        }
     }
     func deactivate() {
         active = false
@@ -136,6 +142,8 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     }
     func refresh(force:Bool = false) {
         guard active, NSApp?.isHidden != true else { return }
+        debounce?.cancel()
+        debounce = nil
         if loading { refreshAgain = true; return }
         loading = true
         refreshes += 1

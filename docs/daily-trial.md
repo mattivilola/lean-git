@@ -8,4 +8,6 @@ Start on a trusted checkout. Keep Git available. Use a disposable remote for fai
 4. Stage one hunk, inspect the staged patch and commit. Exercise an intentionally failing hook in a disposable repository. Check the draft, index and history before retrying.
 5. Create a branch, switch to it, push, fetch and fast-forward. Check that divergence stops. Try returning from sleep and inspect the resource meter after the workspace settles.
 
+On a disposable checkout, introduce a text conflict. Preview a rebase, relaunch during the pause and compare the indexed versions with the original files. Exercise Continue and Abort in separate runs. Try a single-line change, amend an unpublished commit and locate its prior tip. Follow a file across a rename and check the line attribution against Git.
+
 Record the action, repository size, delay, outcome and any reason to reopen another client. Keep paths, private repository names, patches, author identities, credentials and private URLs out of public issues. Report data-loss risks immediately and preserve the original checkout and recovery refs. See [recovery](recovery.md).
