@@ -45,6 +45,35 @@ public struct EditPreview: Sendable {
     public let diff: String
     let bytes: Data
     let pieces: [Data]
+    public var allowsLines:Bool {
+        !pieces.isEmpty && !diff.contains("\\ No newline at end of file") && !diff.contains("\r")
+    }
+
+    /// Keep the index side of every unselected edit as context, then let Git recount the hunk.
+    func singleLine(_ number:Int) throws -> Data {
+        try requireState(allowsLines,"Use a whole hunk for this file.")
+        let lines = diff.components(separatedBy:"\n")
+        let starts = lines.indices.filter { lines[$0].hasPrefix("@@ ") }
+        guard lines.indices.contains(number), let start = starts.last(where:{ $0 < number }),
+              let first = starts.first, lines[number].first == "+" || lines[number].first == "-" else {
+            throw GitFailure("Select one added or removed line.")
+        }
+        let end = starts.first(where:{ $0 > number }) ?? lines.count-1
+        var patch = Array(lines[..<first])
+        let header = lines[start].split(separator:" ")
+        guard header.count >= 4, let original = header[edit.staged ? 2 : 1].dropFirst().split(separator:",").first,
+              let location = Int(original) else { throw GitFailure("Unexpected hunk header.") }
+        // Both coordinates reference the current index. Earlier hunks are intentionally absent.
+        patch.append("@@ -\(location),1 +\(location),1 @@")
+        for i in (start+1)..<end {
+            let line = lines[i]
+            if i == number || line.first == " " { patch.append(line) }
+            else if line.first == (edit.staged ? "+" : "-") { patch.append(" "+line.dropFirst()) }
+            else { try requireState(line.first == "+" || line.first == "-","Unsupported line in patch.") }
+        }
+        return Data((patch.joined(separator:"\n")+"\n").utf8)
+    }
+
     public var hunks:[String] {
         pieces.map { String(decoding:$0,as:UTF8.self).components(separatedBy:"\n").first { $0.hasPrefix("@@ ") } ?? "" }
     }
@@ -111,18 +140,21 @@ extension Repository {
                          "Index changed or conflicts exist. Reload and inspect changes.")
     }
 
-    public func changeIndex(_ copy:WorkingCopy, preview selected:EditPreview, hunk:Int? = nil) throws {
+    public func changeIndex(_ copy:WorkingCopy, preview selected:EditPreview, hunk:Int? = nil, line:Int? = nil) throws {
         try withReadyCheckout(copy.branch) { store in
             try validateCopy(copy)
             let edit = selected.edit
             let current = try preview(edit,in:copy)
             try requireState(!current.bytes.isEmpty && current.bytes == selected.bytes,"File changed. Reload and review it again.")
-            if let hunk {
-                try requireState(current.pieces.indices.contains(hunk),"Select a valid text hunk.")
+            if hunk != nil || line != nil {
+                let piece:Data
+                if let line { piece = try current.singleLine(line) }
+                else if let hunk, current.pieces.indices.contains(hunk) { piece = current.pieces[hunk] }
+                else { throw GitFailure("Select a valid text hunk.") }
                 let file = store.checkout.appending(path:UUID().uuidString+".patch")
-                try current.pieces[hunk].write(to:file,options:.withoutOverwriting)
+                try piece.write(to:file,options:.withoutOverwriting)
                 defer { try? FileManager.default.removeItem(at:file) }
-                let args = ["apply","--cached","--whitespace=nowarn"] + (edit.staged ? ["--reverse"] : [])
+                let args = ["apply","--cached","--whitespace=nowarn"] + (line == nil ? [] : ["--recount"]) + (edit.staged ? ["--reverse"] : [])
                 try action(args + ["--check","--",file.path])
                 try action(args + ["--",file.path])
             } else if edit.staged {
@@ -135,22 +167,35 @@ extension Repository {
         }
     }
 
-    public func commit(_ copy:WorkingCopy, message:String) throws -> String {
+    public func recentMessages(_ branch:Reference) throws -> [String] {
+        try verifyOwner(branch)
+        return try run(["log","-n","10","--no-show-signature","--no-notes","--format=%B","-z",branch.oid,"--"],limit:1 << 20)
+            .split(separator:0).compactMap { String(data:$0,encoding:.utf8)?.trimmingCharacters(in:.newlines) }
+    }
+
+    public func commit(_ copy:WorkingCopy, message:String, amend:Bool = false) throws -> String {
         try withReadyCheckout(copy.branch) { _ in
             try requireState(!message.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !message.utf8.contains(0) && message.utf8.count < 65536,"Enter a commit message.")
             try validateCopy(copy)
-            try requireState(!copy.patch.isEmpty,"Stage changes first.")
+            try requireState(amend || !copy.patch.isEmpty,"Stage changes first.")
+            var parents = copy.branch.oid
+            if amend {
+                parents = try text(["show","-s","--format=%P",copy.branch.oid])
+                try requireState(!parents.contains(" "),"Use Git to amend merge commits.")
+                try requireState(try !savedBranches().contains { $0.branch.name == copy.branch.name },"Review saved work before amending.")
+                try action(["update-ref","refs/lean-git/history/"+UUID().uuidString,copy.branch.oid,""])
+            }
             let tree = try action(["write-tree"])
             try requireState(try indexEntries() == copy.index,"Index changed. Reload before committing.")
             try verifyOwner(copy.branch)
-            do { try action(["commit","-m",message]) }
+            do { try action(["commit"] + (amend ? ["--amend"] : []) + ["-m",message]) }
             catch {
                 if (try? headRef()) != copy.branch { throw GitFailure("HEAD changed during commit. Check history before retrying.") }
                 throw GitFailure("No commit created. Check your hooks, signing and Git identity. Your draft is retained.")
             }
             let result = try headRef()
             let actual = try text(["show","-s","--format=%P %T",result.oid])
-            try requireState(result.name == copy.branch.name && actual == copy.branch.oid+" "+tree,
+            try requireState(result.name == copy.branch.name && actual == parents+" "+tree,
                              "HEAD changed or a hook modified the commit. Inspect history before retrying.")
             return result.oid
         }

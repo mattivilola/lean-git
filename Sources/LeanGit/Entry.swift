@@ -291,6 +291,7 @@ struct Sidebar: View {
 }
 
 struct History: View {
+    @State private var split = false
     @Bindable var tab: Session
     var body: some View {
         VStack(spacing:0) {
@@ -348,6 +349,8 @@ struct History: View {
                 Divider()
                 if snapshot.commits.isEmpty {
                     ContentUnavailableView("No commits yet",systemImage:"clock")
+                } else if split, let file = tab.file {
+                    SplitPatch(tab:tab).id(file.id)
                 } else {
                     Rows(tab:tab,snapshot:snapshot,query:tab.search,selected:tab.selection?.id,file:tab.file,lines:tab.patch,loading:tab.loading)
                         .overlay { if tab.file != nil && tab.patch.isEmpty { ProgressView() } }
@@ -360,7 +363,14 @@ struct History: View {
                         if snapshot.commits.count == tab.limit && tab.limit < 10000 {
                             Button("Load older commits") { tab.limit = min(tab.limit * 3,10000); tab.refresh() }.disabled(tab.loading)
                         }
-                    } else { Text("Unified diff · Committed changes only").foregroundStyle(.secondary); Spacer() }
+                    } else {
+                        Picker("Layout",selection:$split) {
+                            Text("Unified").tag(false)
+                            Text("Side by side").tag(true)
+                        }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                        Spacer()
+                        Text("Committed changes only").foregroundStyle(.secondary)
+                    }
                 }.padding(.horizontal,12).frame(height:39).controlSize(.small)
             } else if tab.loading { Spacer(); ProgressView(); Spacer() }
             else { ContentUnavailableView("Checkout unavailable",systemImage:"folder.badge.questionmark") }

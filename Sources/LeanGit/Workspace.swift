@@ -269,7 +269,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
             do {
                 let lines = try await read {
                     let text = try repo.patch(from: before, to: after, path: change.path)
-                    return text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+                    return text.replacingOccurrences(of:"\r\n",with:"\n").split(separator: "\n", omittingEmptySubsequences: false).map { line in
                         line.utf8.count > 8192 ? String(decoding: line.utf8.prefix(8192), as: UTF8.self) + " … [line clipped]" : String(line)
                     }
                 }

@@ -71,7 +71,7 @@ extension Repository {
             guard fields.count == 1, let first = fields.first else {
                 let paths = fields.dropFirst().prefix(6).map { String(decoding:$0,as:UTF8.self) }
                 let detail = paths.isEmpty ? "Check missing history." : "Conflicts in "+paths.joined(separator:", ")+(fields.count > 7 ? " and more." : ".")
-                throw GitFailure("No clean merge. "+detail+" Resolve these in a separate checkout. Neither branch was changed.")
+                throw GitFailure("No clean merge. "+detail+" Neither branch changed. Open \(target.short) and right-click \(source.short) to merge locally. Resolve, then review the push separately.")
             }
             let tree = String(decoding:first,as:UTF8.self)
             try requireState(tree.count == source.oid.count && tree.allSatisfy(\.isHexDigit),"No clean merge result.")

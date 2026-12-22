@@ -122,8 +122,7 @@ struct ResolutionPanel: View {
                 Spacer()
                 Button("Reset to disk") { replace { result = file.working } }
             }
-            TextEditor(text:$result).font(.system(size:12,design:.monospaced))
-                .autocorrectionDisabled()
+            ResolutionText(text:$result).id(file.path.utf8Data)
                 .border(Color.secondary.opacity(0.2))
         }
     }
@@ -169,4 +168,41 @@ struct ResolutionPanel: View {
 
 private extension String {
     var utf8Data: Data { Data(utf8) }
+}
+
+// Keep code literal. AppKit's prose substitutions can otherwise change quotes and dashes.
+private struct ResolutionText: NSViewRepresentable {
+    @Binding var text:String
+    @MainActor final class Coordinator:NSObject,NSTextViewDelegate {
+        var binding:Binding<String>
+        init(_ value:Binding<String>) { binding = value }
+        func textDidChange(_ notification:Notification) {
+            if let editor = notification.object as? NSTextView { binding.wrappedValue = editor.string }
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator($text) }
+    func makeNSView(context:Context) -> NSScrollView {
+        let view = NSTextView.scrollableTextView()
+        guard let editor = view.documentView as? NSTextView else { return view }
+        editor.isRichText = false
+        editor.importsGraphics = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isContinuousSpellCheckingEnabled = false
+        editor.isAutomaticLinkDetectionEnabled = false
+        editor.allowsUndo = true
+        editor.font = .monospacedSystemFont(ofSize:12,weight:.regular)
+        editor.setAccessibilityLabel("Resolved file contents")
+        editor.string = text
+        editor.delegate = context.coordinator
+        return view
+    }
+    func updateNSView(_ view:NSScrollView,context:Context) {
+        context.coordinator.binding = $text
+        guard let editor = view.documentView as? NSTextView, !editor.string.utf8.elementsEqual(text.utf8) else { return }
+        editor.string = text
+        editor.undoManager?.removeAllActions(withTarget:editor)
+    }
 }

@@ -175,3 +175,42 @@ import Testing
     }
     #expect(tabs.map(\.id) == [5,3,7,4,2,6,1])
 }
+
+@Test func lineIndexAndAmend() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.setupRemote()
+    let repo = f.repo
+    let original = (0..<26).map { "row \($0)\n" }.joined()
+    try f.write(original,"a.txt")
+    try f.git("commit","-am","Original lines")
+    let owner = try repo.headRef()
+    let parent = try f.tip("HEAD^")
+    let modified = original.replacingOccurrences(of:"row 2\n",with:"first\nextra\n")
+        .replacingOccurrences(of:"row 22\n",with:"new\nmore\n")
+    try f.write(modified,"a.txt")
+    func line(_ value:String,_ staged:Bool) throws {
+        let copy = try repo.workingCopy()
+        let edit = try #require(copy.edits.first { $0.staged == staged })
+        let diff = try repo.preview(edit,in:copy)
+        let index = try #require(diff.diff.components(separatedBy:"\n").firstIndex(of:value))
+        try repo.changeIndex(copy,preview:diff,line:index)
+    }
+    try line("+more",false)
+    #expect(try f.git("show",":a.txt") == Data(original.replacingOccurrences(of:"row 22\n",with:"row 22\nmore\n").utf8))
+    try line("+more",true)
+    #expect(try repo.workingCopy().stagedPatch.isEmpty)
+    try line("-row 22",false)
+    #expect(try f.git("show",":a.txt") == Data(original.replacingOccurrences(of:"row 22\n",with:"").utf8))
+    try line("-row 22",true)
+    #expect(try repo.workingCopy().stagedPatch.isEmpty)
+    #expect(try repo.recentMessages(owner).first == "Original lines")
+    let copy = try repo.workingCopy()
+    let amended = try repo.commit(copy,message:"Better message",amend:true)
+    #expect(amended != owner.oid)
+    #expect(try f.tip("HEAD^") == parent)
+    #expect(try repo.recentMessages(repo.headRef()).first == "Better message")
+    #expect(try f.git("for-each-ref","--format=%(objectname)","refs/lean-git/history") == Data((owner.oid+"\n").utf8))
+    #expect(throws:GitFailure.self) { try repo.commit(copy,message:"stale",amend:true) }
+    #expect(try Data(contentsOf:f.path.appending(path:"a.txt")) == Data(modified.utf8))
+}

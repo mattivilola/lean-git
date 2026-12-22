@@ -158,3 +158,13 @@ extension Fixture {
     _ = try repo.finishHistory(repo.progress(),abort:true)
     #expect(try repo.headRef().name == "refs/heads/agent/ui")
 }
+
+@Test func splitPatchPreservesHeadersAndMissingLines() {
+    let rows = SplitLine.align(["--- a/file","+++ b/file","@@ -1,3 +1,2 @@","-first","-second","+new"," same","@@ -8 +7 @@","+last"])
+    #expect(rows.count == 8)
+    #expect(!rows[0].changed)
+    #expect(rows[3].left == "-first" && rows[3].right == "+new")
+    #expect(rows[4].left == "-second" && rows[4].right == nil)
+    #expect(rows[5].left == " same" && rows[5].right == " same")
+    #expect(rows[7].left == nil && rows[7].right == "+last")
+}

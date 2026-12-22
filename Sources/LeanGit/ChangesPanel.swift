@@ -6,6 +6,8 @@ struct ChangesPanel: View {
     @State private var copy: WorkingCopy?
     @State private var selected: EditPreview?
     @State private var hunk = 0
+    @State private var messages:[String] = []
+    @State private var confirmingAmend = false
     @State private var failure: String?
     @State private var reviewing = false
     @State private var showStash = false
@@ -72,7 +74,11 @@ struct ChangesPanel: View {
                         ContentUnavailableView(copy?.edits.isEmpty == true ? "Working tree clean" : "Select a change",
                                                systemImage:"doc.text.magnifyingglass")
                     } else {
-                        PatchText(patch:patch).id(reviewing ? "index" : selected?.edit.id.base64EncodedString() ?? "")
+                        if !reviewing, let copy, let selected, !copy.conflicts, selected.allowsLines {
+                            PatchText(patch:patch,stageTitle:selected.edit.staged ? "Unstage Line" : "Stage Line") {
+                                stage(copy,selected,nil,line:$0)
+                            }.id(selected.edit.id).disabled(blocked)
+                        } else { PatchText(patch:patch) }
                     }
                     if let selected, !reviewing, let copy, !copy.conflicts {
                         Divider()
@@ -94,20 +100,25 @@ struct ChangesPanel: View {
             }
             Divider()
             HStack(spacing:14) {
+                Menu {
+                    Button("Amend Last Commit…") { confirmingAmend = true }
+                        .disabled(blocked || copy?.conflicts != false || (copy?.stagedPatch.isEmpty == false && !reviewing) ||
+                                  tab.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    Divider()
+                    Section("Reuse message") {
+                        ForEach(messages.indices,id:\.self) { i in
+                            Button(String(messages[i].prefix(52))) { tab.draft = messages[i] }
+                        }
+                    }
+                } label: { Image(systemName:"clock.arrow.circlepath") }
+                    .fixedSize().help("Recent messages and amend").disabled(blocked)
+                    .confirmationDialog("Replace the last commit on "+(copy?.branch.short ?? "")+" ("+String((copy?.branch.oid ?? "").prefix(9))+")?",isPresented:$confirmingAmend) {
+                        Button("Amend Locally",role:.destructive) { commit(true) }
+                    } message: { Text("Use the draft and staged changes. This rewrites the commit ID. Avoid amending published commits. A recovery ref will preserve the old tip.") }
                 TextField("Commit message",text:$tab.draft,axis:.vertical)
                     .textFieldStyle(.roundedBorder).lineLimit(2...5).disabled(blocked)
                 Button("Review Staged") { reviewing = true }.disabled(blocked || copy?.stagedPatch.isEmpty != false)
-                Button("Commit Staged") {
-                    guard let copy else { return }
-                    let message = tab.draft
-                    run { try $0.commit(copy,message:message) } done: { id in
-                        tab.notice = "Committed "+String(id.prefix(9))
-                        tab.draft = ""
-                        tab.sheet = nil
-                        tab.afterWrite = true
-                        tab.refresh()
-                    }
-                }.buttonStyle(.borderedProminent)
+                Button("Commit Staged") { commit(false) }.buttonStyle(.borderedProminent)
                     .disabled(blocked || !reviewing || copy?.conflicts != false ||
                               copy?.stagedPatch.isEmpty != false || tab.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }.padding()
@@ -148,16 +159,33 @@ struct ChangesPanel: View {
         }
     }
 
+    func commit(_ amend:Bool) {
+        guard let copy else { return }
+        let message = tab.draft
+        run { try $0.commit(copy,message:message,amend:amend) } done: { id in
+            tab.notice = (amend ? "Amended " : "Committed ")+String(id.prefix(9))
+            tab.draft = ""
+            tab.sheet = nil
+            tab.afterWrite = true
+            tab.refresh()
+        }
+    }
+
     func reload() {
-        run { try $0.workingCopy() } done: { result in
+        run { repo in
+            let current = try repo.workingCopy()
+            return (current,(try? repo.recentMessages(current.branch)) ?? [])
+        } done: { value in
+            let result = value.0
+            messages = value.1
             copy = result
             selected = nil
             reviewing = !result.stagedPatch.isEmpty && !result.conflicts
         }
     }
-    func stage(_ copy:WorkingCopy,_ preview:EditPreview,_ hunk:Int?) {
+    func stage(_ copy:WorkingCopy,_ preview:EditPreview,_ hunk:Int?,line:Int? = nil) {
         run { repo in
-            try repo.changeIndex(copy,preview:preview,hunk:hunk)
+            try repo.changeIndex(copy,preview:preview,hunk:hunk,line:line)
             return try repo.workingCopy()
         } done: { self.copy = $0; selected = nil; reviewing = false }
     }
@@ -165,14 +193,25 @@ struct ChangesPanel: View {
 
 private struct PatchText: View {
     let patch: String
+    var stageTitle:String?
+    var apply: ((Int)->Void)?
     var body: some View {
         let lines = patch.split(separator:"\n",omittingEmptySubsequences:false)
+        let header = lines.firstIndex { $0.hasPrefix("@@ ") } ?? lines.count
         ScrollView([.vertical,.horizontal]) {
             LazyVStack(alignment:.leading,spacing:0) {
                 ForEach(lines.indices,id:\.self) { i in
                     let line = lines[i]
-                    Text(verbatim:String(line)).font(.system(size:12,design:.monospaced))
-                        .fixedSize().textSelection(.enabled).padding(.horizontal,10).frame(height:19)
+                    HStack(spacing:2) {
+                        if let stageTitle, let apply {
+                            if i > header && (line.first == "+" || line.first == "-") {
+                                Button(stageTitle,systemImage:stageTitle == "Stage Line" ? "plus.circle" : "minus.circle") { apply(i) }
+                                    .buttonStyle(.borderless).labelStyle(.iconOnly).help(stageTitle).frame(width:22)
+                            } else { Color.clear.frame(width:22) }
+                        }
+                        Text(verbatim:String(line)).font(.system(size:12,design:.monospaced))
+                        .fixedSize().textSelection(.enabled).padding(.horizontal,10)
+                    }.frame(height:19)
                         .frame(maxWidth:.infinity,alignment:.leading)
                         .background(line.hasPrefix("+") ? Color.green.opacity(0.13) : line.hasPrefix("-") ?
                                     Color.red.opacity(0.13) : line.hasPrefix("@@") ? LeanBrand.accent.opacity(0.12) : .clear)

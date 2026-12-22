@@ -66,12 +66,13 @@ import ScreenCaptureKit
         }
         try? await Task.sleep(for:.seconds(2))
         if let sheet = window.attachedSheet {
+            let frame = demo == "1" ? sheet : window
             do {
                 let content = try await SCShareableContent.currentProcess
-                if let own = content.windows.first(where: { $0.windowID == CGWindowID(sheet.windowNumber) }) {
+                if let own = content.windows.first(where: { $0.windowID == CGWindowID(frame.windowNumber) }) {
                     let config = SCStreamConfiguration()
-                    config.width = Int(sheet.frame.width)*2
-                    config.height = Int(sheet.frame.height)*2
+                    config.width = Int(frame.frame.width)*2
+                    config.height = Int(frame.frame.height)*2
                     config.showsCursor = false
                     config.ignoreShadowsSingleWindow = true
                     let image = try await SCScreenshotManager.captureImage(
