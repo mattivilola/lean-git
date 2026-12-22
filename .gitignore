@@ -1,0 +1,8 @@
+.build/
+dist/
+.swiftpm/
+.DS_Store
+
+__pycache__/
+
+/leangit-*.md

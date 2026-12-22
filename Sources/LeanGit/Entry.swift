@@ -1,0 +1,384 @@
+import SwiftUI
+import AppKit
+import GitCore
+
+@main struct LeanGit: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var updates = Updates()
+    @AppStorage("showStatusBar") private var showStatusBar = true
+    @State private var work = Workspace()
+    var body: some Scene {
+        Window("Lean Git", id: "workspace") {
+            WorkspaceView(work: work)
+                .frame(minWidth: 980, minHeight: 610)
+                .preferredColorScheme(work.captureScheme)
+                .tint(LeanBrand.accent)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    work.active?.refresh()
+                }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+                    work.active?.refresh()
+                }
+                .task {
+                    delegate.workspace = work
+                    updates.start()
+                    await captureIfRequested(work)
+                }
+        }
+        .defaultSize(width: 1380,height: 840)
+        .commands {
+            CommandGroup(after:.appInfo) {
+                Button("Check for Updates…") { updates.check() }.disabled(!updates.available)
+                Toggle("Automatically Check for Updates",isOn:Binding(get:{updates.checks},set:updates.enableChecks))
+                    .disabled(!updates.available)
+                Toggle("Download Updates Automatically",isOn:Binding(get:{updates.install},set:updates.enableDownloads))
+                    .disabled(!updates.available || !updates.checks)
+                if let failure = updates.failure { Text(failure) }
+            }
+            CommandGroup(replacing:.newItem) {
+                Button("Open Repository…") { work.choose() }.keyboardShortcut("o")
+                Button("Switch Repository…") { work.picker = true }.keyboardShortcut("p")
+                Button("Close Repository") { if let tab = work.active { work.close(tab) } }
+                    .keyboardShortcut("w",modifiers:[.command,.shift])
+            }
+            CommandMenu("Review") {
+                Toggle("Show Status Bar", isOn:$showStatusBar)
+                Divider()
+                Button("Refresh") { work.active?.refresh() }.keyboardShortcut("r")
+                Button("Compare Branches") { work.active?.compare() }.keyboardShortcut("k").disabled(work.active?.canCompare != true)
+                Button("Preview Merge & Push…") {
+                    if let tab = work.active, let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
+                }.keyboardShortcut("m",modifiers:[.command,.shift])
+                Button("Back to History") { work.active?.closePatch() }.keyboardShortcut(.escape,modifiers:[])
+                Divider()
+                ForEach(Array(work.tabs.prefix(9).enumerated()),id:\.element.id) { index,tab in
+                    Button(tab.repo.name) { work.focus(tab) }.keyboardShortcut(KeyEquivalent(Character(String(index+1))))
+                }
+            }
+        }
+    }
+}
+
+struct WorkspaceView: View {
+    @Bindable var work: Workspace
+    @AppStorage("showStatusBar") private var showStatusBar = true
+    @State private var sidebar = true
+    @State private var inspector = true
+    @State private var find = ""
+    var body: some View {
+        VStack(spacing:0) {
+            if let tab = work.active {
+                tabs
+                Divider()
+                HSplitView {
+                    if sidebar { Sidebar(tab:tab,work:work).frame(minWidth:172,idealWidth:212,maxWidth:238) }
+                    History(tab:tab).frame(minWidth:445,maxWidth:.infinity)
+                        .sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
+                    if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
+                }
+                if showStatusBar {
+                    Divider()
+                    StatusBar(tab:tab)
+                }
+            } else {
+                ContentUnavailableView {
+                    VStack(spacing: 12) {
+                        LeanMark(size: 112)
+                        Text("Lean Git").font(.system(size: 30, weight: .bold))
+                    }
+                } description: {
+                    Text("Review branches and committed changes without switching checkouts.")
+                } actions: {
+                    Button("Open Repository…") { work.choose() }.buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .background(Color(nsColor:.windowBackgroundColor))
+        .toolbar {
+            ToolbarItem(placement:.navigation) {
+                Button("Toggle sidebar",systemImage:"sidebar.left") { sidebar.toggle() }
+            }
+            ToolbarItem(placement:.principal) {
+                if let tab = work.active {
+                    HStack(spacing:12) {
+                        HStack(spacing:6) { LeanMark(size: 22); Text(tab.repo.name).fontWeight(.semibold) }
+                        if let current = tab.snapshot?.current {
+                            Divider().frame(height:15)
+                            HStack(spacing:6) { Image(systemName:"arrow.triangle.branch"); Text(current.label) }.foregroundStyle(.secondary)
+                        }
+                    }.fixedSize()
+                }
+            }
+            ToolbarItemGroup {
+                if work.active?.loading == true { ProgressView().controlSize(.small) }
+                Button("Refresh",systemImage:"arrow.clockwise") { work.active?.refresh() }
+                Button("Switch repository",systemImage:"magnifyingglass") { work.picker = true }
+                Button("Toggle inspector",systemImage:"sidebar.right") { inspector.toggle() }
+            }
+        }
+        .sheet(isPresented:$work.picker) {
+            VStack {
+                TextField("Find repository or worktree",text:$find).textFieldStyle(.roundedBorder)
+                List(work.tabs.filter { find.isEmpty || $0.repo.path.localizedCaseInsensitiveContains(find) }) { tab in
+                    Button { work.focus(tab); work.picker = false } label: {
+                        VStack(alignment:.leading) { Text(tab.repo.name).bold(); Text(tab.repo.path).foregroundStyle(.secondary) }
+                            .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                HStack { Button("Open Repository…") { work.picker = false; work.choose() }; Spacer()
+                    Button("Done") { work.picker = false }.keyboardShortcut(.cancelAction) }
+            }.padding().frame(width:510,height:360)
+        }
+        .alert("Unable to open repository",isPresented: Binding(get:{work.openError != nil},set:{_ in work.openError = nil})) {
+            Button("OK") { work.openError = nil }
+        } message: { Text(work.openError ?? "") }
+    }
+    private var tabs: some View {
+        HStack(spacing:4) {
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) {
+                    HStack(spacing:4) {
+                        ForEach(work.tabs) { tab in
+                            let active = work.active === tab
+                            HStack(spacing:9) {
+                                Button {
+                                    work.focus(tab)
+                                } label: {
+                                    HStack {
+                                        Image(systemName:"arrow.triangle.branch").foregroundStyle(active ? LeanBrand.accent : .secondary)
+                                        Text(tab.repo.name).fontWeight(active ? .semibold : .regular)
+                                        if work.tabs.filter({ $0.repo.name == tab.repo.name }).count > 1 {
+                                            Text(URL(filePath:tab.repo.path).deletingLastPathComponent().lastPathComponent).foregroundStyle(.secondary)
+                                        }
+                                    }.contentShape(Rectangle())
+                                }
+                                Button("Close",systemImage:"xmark") { work.close(tab) }.labelStyle(.iconOnly).font(.caption2).foregroundStyle(.secondary)
+                            }.buttonStyle(.plain).padding(.horizontal,11).frame(height:30)
+                                .background(active ? LeanBrand.accent.opacity(0.13) : Color.clear,in:.rect(cornerRadius:8))
+                                .id(tab.id).help(tab.repo.path)
+                        }
+                    }
+                }.scrollIndicators(.hidden)
+                    .onChange(of:work.active?.id,initial:true) { _,id in if let id { reader.scrollTo(id) } }
+            }
+            Button("Open repository",systemImage:"plus") { work.choose() }.labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal,9)
+        }.padding(.horizontal,9).frame(height:41).background(.background)
+    }
+}
+
+struct Sidebar: View {
+    @Bindable var tab: Session
+    let work: Workspace
+    @State private var showRemote = false
+    @State private var showTags = false
+    @State private var showLocal = true
+    @State private var showTrees = true
+    var body: some View {
+        VStack(spacing:0) {
+            TextField("Filter branches and tags",text:$tab.filter).textFieldStyle(.roundedBorder).padding(10)
+            if let snapshot = tab.snapshot {
+                List {
+                    section("Local",snapshot.refs.filter(\.local),$showLocal)
+                    DisclosureGroup(isExpanded:$showTrees) {
+                        ForEach(snapshot.trees) { tree in
+                            Button { work.open(tree.path) } label: {
+                                Label(tree.label,systemImage:tree == snapshot.current ? "folder.fill" : "folder")
+                                    .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(tree.path)
+                        }
+                    } label: { title("Worktrees",snapshot.trees.count) }
+                    section("Remotes",snapshot.refs.filter(\.remote),$showRemote)
+                    section("Tags",snapshot.refs.filter(\.tag),$showTags)
+                }.listStyle(.sidebar)
+            } else { Spacer() }
+            Divider()
+            Label("Local workspace",systemImage:"folder").font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth:.infinity,alignment:.leading).padding(13)
+        }.background(.background.secondary)
+    }
+    func title(_ name:String,_ count:Int) -> some View {
+        HStack { Text(name).fontWeight(.semibold); Spacer(); Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
+    }
+    func section(_ name:String,_ refs:[Reference],_ expanded:Binding<Bool>) -> some View {
+        let matches = refs.filter { tab.filter.isEmpty || $0.short.localizedCaseInsensitiveContains(tab.filter) }
+        return DisclosureGroup(isExpanded:tab.filter.isEmpty ? expanded : .constant(true)) {
+            ForEach(matches) { ref in
+                let current = tab.snapshot?.current.branch == ref.name
+                HStack {
+                    Button { tab.reveal(ref) } label: {
+                        HStack {
+                        Image(systemName:current ? "checkmark.circle.fill" : ref.tag ? "tag" : "arrow.triangle.branch")
+                            .foregroundStyle(current ? LeanBrand.accent : .secondary)
+                        Text(ref.short).lineLimit(1).truncationMode(.middle).fontWeight(current ? .semibold : .regular)
+                        Spacer()
+                        if tab.saves.contains(where: { $0.branch.name == ref.name }) {
+                            Image(systemName:"tray.full").help("Saved work")
+                        }
+                        }.padding(.vertical,3).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if ref.local && !current {
+                            Button("Switch",systemImage:"arrow.right.circle") {
+                                if let tree = tab.snapshot?.trees.first(where: { $0.branch == ref.name }) {
+                                    work.open(tree.path)
+                                } else { tab.requestSwitch(ref) }
+                            }.labelStyle(.iconOnly).buttonStyle(.borderless).help("Switch to "+ref.short)
+                        }
+                }.help(ref.name)
+                    .contextMenu {
+                        if ref.local && !current {
+                            Button("Switch to "+ref.short+"…") { tab.requestSwitch(ref) }
+                        }
+                        if ref.local, let to = tab.targetRef, to.local, to != ref {
+                            Button("Merge into "+to.short+"…") { tab.mergePreview(ref,to) }
+                        }
+                    }
+                    .draggable(tab.id.uuidString+"|"+ref.name)
+                    .dropDestination(for:String.self) { items,_ in
+                        guard let item = items.first else { return false }
+                        return tab.dropBranch(item,on:ref)
+                    }
+            }
+        } label: { title(name,matches.count) }
+    }
+}
+
+struct History: View {
+    @Bindable var tab: Session
+    var body: some View {
+        VStack(spacing:0) {
+            HStack(spacing:8) {
+                branchMenu(tab.selectedRef,placeholder:"Source",choice:$tab.source)
+                Image(systemName:"arrow.right").foregroundStyle(.secondary)
+                branchMenu(tab.targetRef,placeholder:"Destination",choice:$tab.destination)
+                Spacer(minLength:0)
+                Button("Compare") { tab.compare() }.disabled(!tab.canCompare)
+                Button("Merge & Push…") {
+                    if let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
+                }.disabled(!tab.canCompare || tab.selectedRef?.local != true || tab.targetRef?.local != true || tab.busy != nil)
+                    .buttonStyle(.borderedProminent)
+            }.padding(.horizontal,12).frame(height:47)
+            Divider()
+            if tab.busy != nil || tab.integration != nil || !tab.saves.isEmpty || tab.notice != nil {
+                HStack {
+                    if let busy = tab.busy { ProgressView().controlSize(.small); Text(busy) }
+                    else if tab.integration != nil { Label("Check unfinished integration",systemImage:"exclamationmark.triangle") }
+                    else if let notice = tab.notice { Text(notice); Button("Dismiss",systemImage:"xmark"){tab.notice=nil}.labelStyle(.iconOnly) }
+                    Spacer()
+                    if tab.integration != nil || !tab.saves.isEmpty {
+                        Button("Recovery (\(tab.saves.count + (tab.integration == nil ? 0 : 1)))") { tab.sheet = .recovery }.disabled(tab.busy != nil)
+                    }
+                }.padding(10).background(LeanBrand.accent.opacity(0.08))
+            }
+            if let error = tab.error {
+                HStack { Text(error); Spacer(); Button("Dismiss") { tab.error = nil } }.padding(9).background(.orange.opacity(0.14))
+            }
+            if tab.stale {
+                HStack { Label("Branches changed since this review",systemImage:"exclamationmark.triangle")
+                    Spacer(); Button("Refresh review") { tab.compare() }.disabled(!tab.canCompare) }.padding(9).background(.orange.opacity(0.15))
+            }
+            if let snapshot = tab.snapshot {
+                HStack {
+                    if let file = tab.file {
+                        Button("History",systemImage:"chevron.left") { tab.closePatch() }.buttonStyle(.plain)
+                        Divider().frame(height:15)
+                        Text(file.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        Spacer()
+                    } else {
+                        Text("History").fontWeight(.semibold)
+                        Text("\(snapshot.commits.count) loaded").foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("Search loaded commits",text:$tab.search).textFieldStyle(.roundedBorder).frame(maxWidth:210)
+                    }
+                }.padding(.horizontal,13).frame(height:39)
+                Divider()
+                if snapshot.commits.isEmpty {
+                    ContentUnavailableView("No commits yet",systemImage:"clock")
+                } else {
+                    Rows(tab:tab,snapshot:snapshot,query:tab.search,selected:tab.selection?.id,file:tab.file,lines:tab.patch,loading:tab.loading)
+                        .overlay { if tab.file != nil && tab.patch.isEmpty { ProgressView() } }
+                }
+                Divider()
+                HStack {
+                    if tab.file == nil {
+                        Button("Jump to HEAD") { if let c = snapshot.commits.first(where: { $0.id == snapshot.current.oid }) { tab.search = ""; tab.select(c) } }
+                        Spacer()
+                        if snapshot.commits.count == tab.limit && tab.limit < 10000 {
+                            Button("Load older commits") { tab.limit = min(tab.limit * 3,10000); tab.refresh() }.disabled(tab.loading)
+                        }
+                    } else { Text("Unified diff · Committed changes only").foregroundStyle(.secondary); Spacer() }
+                }.padding(.horizontal,12).frame(height:39).controlSize(.small)
+            } else if tab.loading { Spacer(); ProgressView(); Spacer() }
+            else { ContentUnavailableView("Checkout unavailable",systemImage:"folder.badge.questionmark") }
+        }
+    }
+    func branchMenu(_ ref:Reference?,placeholder:String,choice:Binding<String>) -> some View {
+        Menu {
+            ForEach(tab.branches) { item in
+                Button(item.short + (item.remote ? " · remote" : "")) { choice.wrappedValue = item.name }
+            }
+        } label: {
+            Label(ref?.short ?? placeholder,systemImage:"arrow.triangle.branch").lineLimit(1).truncationMode(.middle)
+        }.frame(maxWidth:210).help(placeholder)
+    }
+}
+
+struct Details: View {
+    @Bindable var tab: Session
+    @State private var filter = ""
+    var body: some View {
+        VStack(alignment:.leading,spacing:0) {
+            VStack(alignment:.leading,spacing:10) {
+                if let c = tab.comparison {
+                    Text("Branch comparison").font(.subheadline).foregroundStyle(.secondary)
+                    Text(c.source.short+" → "+c.target.short).font(.title3.bold())
+                    Text("\(c.count) incoming commits · Since common base").foregroundStyle(.secondary)
+                    Text("Source  \(c.source.oid.prefix(9))\nTarget  \(c.target.oid.prefix(9))\nBase    \(c.base.prefix(9))").font(.system(.caption,design:.monospaced))
+                    Text("Uncommitted edits excluded").foregroundStyle(.secondary)
+                } else if let commit = tab.selection {
+                    HStack {
+                        Text("Commit").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(commit.id.prefix(9)).font(.system(.body,design:.monospaced))
+                        Button("Copy hash",systemImage:"doc.on.doc") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(commit.id,forType:.string)
+                        }.buttonStyle(.plain).labelStyle(.iconOnly)
+                    }
+                    Text(commit.subject).font(.title3.weight(.semibold)).lineLimit(6).textSelection(.enabled)
+                    Label(commit.author,systemImage:"person.circle")
+                    Text(commit.date.formatted(date:.abbreviated,time:.standard)).foregroundStyle(.secondary)
+                    if !commit.parents.isEmpty {
+                        Text("Parents  "+commit.parents.map { String($0.prefix(7)) }.joined(separator:"  ")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if commit.parents.count > 1 { Text("Changes from first parent").font(.caption) }
+                } else { Text("Review").font(.headline) }
+            }.padding(16).textSelection(.enabled)
+            Divider()
+            HStack {
+                Text("Changed files").fontWeight(.semibold)
+                Text("\(tab.changes.count)").foregroundStyle(.secondary)
+                Spacer()
+                if tab.reading { ProgressView().controlSize(.small) }
+            }.padding(.horizontal,15).frame(height:40)
+            if tab.changes.count > 8 || !filter.isEmpty {
+                TextField("Filter paths",text:$filter).textFieldStyle(.roundedBorder).padding(.horizontal,12)
+            }
+            List(selection:Binding<Data?>(get:{tab.file?.id},set:{ id in
+                if let file = tab.changes.first(where: { $0.id == id }) { tab.show(file) }
+            })) {
+                ForEach(tab.changes.filter { filter.isEmpty || $0.path.localizedCaseInsensitiveContains(filter) }) { file in
+                    HStack {
+                        Text(file.status).font(.system(.caption,design:.monospaced,weight:.bold))
+                            .foregroundStyle(file.status == "A" ? Color.green : file.status == "D" ? .red : .orange)
+                        VStack(alignment:.leading,spacing:2) {
+                            Text((file.path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                            let dir = (file.path as NSString).deletingLastPathComponent
+                            if !dir.isEmpty { Text(dir).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                        }
+                    }.padding(.vertical,4).help(file.path).tag(file.id)
+                }
+            }.listStyle(.inset)
+                .onChange(of:tab.id) { filter = "" }
+        }
+    }
+}

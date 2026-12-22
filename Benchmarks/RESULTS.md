@@ -1,0 +1,68 @@
+# First measurements · 22 December 2026
+
+Apple silicon, macOS 27.2.1, Swift 6.4 and Rust 1.98.1. Local development machine under variable load. These are engineering checks. Do not publish them as comparisons with other apps.
+
+## Release preview · 0.2.0
+
+The optimized 0.2.0 development bundle uses the release UI and Git engine, with Sparkle disabled. Run `make capture` on macOS to reproduce this workload. Seven local repositories share a synthetic history of 335 commits. The capture harness keeps the status bar sampling even if the demo window is covered.
+
+| Metric | Last local run | Design target |
+|---|---:|---:|
+| Workspace initialization to first file list, one launch | 1606.7 ms | ≤ 1.5 s to usable graph on a large repository |
+| Warm tab switches, 30 samples | 65.78 ms median, 93.36 ms p95, 98.03 ms max | ≤ 100 ms p95 |
+| Synchronous scroll and display, 75 calls | 1.44 ms median, 2.03 ms p95, 3.42 ms max | ≤ 5 ms p95 main-thread frame work |
+| Physical footprint after captures, one loaded checkout | 92.8 MB | < 100 MB settled |
+| Physical footprint after seven tabs | 97.1 MB | < 200 MB settled |
+| Quiet app with meter active, 30 seconds | 0.262% of one core | ≤ 0.1% background over five minutes |
+
+**For the website** — “Lean Git used about 97 MB with seven sample repositories open in our local test.” Retain the workload and link to this page. Memory and CPU exclude separate Git processes. The launch figure excludes process startup and has 100 ms sampling resolution. Measure cold launches, a large public repository and sustained background use before making broader claims. We have no competitor or battery comparison.
+
+The previous run with active meters, before delaying and caching the activity query, recorded 2,578 ms to first files, 118 ms median and 173 ms p95 switching, 69.7 MB after seven tabs and 0.558% CPU over 30 seconds. An earlier build without a status bar recorded 70 ms median and 95 ms p95 switching and 68.4 MB. Variable machine load and window visibility affect results. Single runs cannot establish the effect of a specific change.
+
+## Swift vs Rust
+
+Run `python3 Benchmarks/compare.py`. Each optimized program receives the same bytes and records offsets of NUL-delimited Git fields or newline-delimited diff rows in a reusable array. Five warmups, then 30 timed scans. The harness independently checks the number and sum of offsets for every sample. Input generation, reading stdin and checksum validation are outside the timed interval.
+
+| Synthetic input | Swift median / p95 (ms) | Rust median / p95 (ms) |
+|---|---:|---:|
+| 200 history rows | 0.0174 / 0.0223 | 0.0092 / 0.0313 |
+| 10,000 history rows | 0.4918 / 0.5203 | 0.4453 / 0.4633 |
+| 100 KiB patch | 0.0391 / 0.0449 | 0.0401 / 0.0405 |
+| 20 MiB patch | 7.9026 / 7.9846 | 8.1423 / 8.2526 |
+
+The largest median advantage for Rust on these inputs was 0.047 ms. Retain Swift for now. This experiment measures indexing byte boundaries only. It cannot determine the speed of text shaping, full parsing, Git traversal or a Rust library integrated with Swift. Repeat on the real bottleneck when an app trace identifies one.
+
+## Git reader
+
+Run `./script/measure-reader.sh`. This compiles the GitCore sources with optimization, generates an isolated fixture with 335 commits, two worktrees and local branch refs, then takes 30 warm samples on the staging to master comparison. Times include Git subprocesses and parsing, exclude UI and network, and use tiny files. The snapshot loads 300 history rows. A repeat on this fixture with direct developer Git discovery and batched ref verification gave the following results.
+
+| Operation | Median (ms) | p95 (ms) | Worst (ms) |
+|---|---:|---:|---:|
+| Snapshot | 38.771 | 112.061 | 139.909 |
+| Comparison | 45.440 | 142.823 | 221.846 |
+| File list | 8.659 | 75.104 | 78.913 |
+| Patch | 8.637 | 14.134 | 14.431 |
+| Graph lanes alone | 0.153 | 0.346 | 0.385 |
+
+An earlier run with the system Git launcher and separate revision validation calls took 55 ms median for the snapshot and 95 ms for comparison. The first run after changing both took 58 ms and 101 ms respectively. Run-to-run variance is too high to attribute a precise improvement to either change. The small graph layout time makes it a low priority for a Rust rewrite.
+
+These checks do not certify the full performance targets below. In particular, repeat with the public large history, wider graphs, large patches and direct frame, memory and energy instrumentation before claiming release performance.
+
+## Local app smoke test
+
+Optimized arm64 app, seven generated checkouts, 300 rows loaded, 1360 × 800 pt content, macOS 27.2.1. The capture command exercises actual app views with generated data. The in-app timing probe starts at workspace initialization, samples readiness every 100 ms and includes the initial file list. It omits process startup. Warm switches begin at selection and end when the correct populated table is present and the window has processed its pending display. This is a local UI proxy for responsiveness, not a GPU presentation timestamp. The scroll probe measures synchronous table scroll and display calls. Neither timing substitutes for a hitch trace in Instruments.
+
+Before retaining the split view across switches, the seven-tab test recorded a median of 103.61 ms and p95 of 129.12 ms across 30 switches, missing the 100 ms target. The workspace reached its first file list in 915 ms in that run. Scroll calls took 1.13 ms p95 over 75 samples. The app footprint after switching was 72.1 MB. The ten-second quiet foreground sample was 0.020% of one core. These are small fixtures, a short settling interval and app-only resource readings. The five-minute background and full-scale release gates are still open.
+
+After preserving the table across switches and replacing the custom NSString drawing code with reusable AppKit text fields, the full fixture sequence completed. A previous run had crashed while drawing diff text. The following measurements are from the fixed build immediately before adding the cobalt brand treatment.
+
+| Probe | Result |
+|---|---:|
+| Workspace initialization to first file list, one sampled launch | 1,722.6 ms |
+| App footprint after one loaded repository and captures | 66.5 MB |
+| Table scroll and display, 75 calls, median / p95 | 1.06 / 1.46 ms |
+| Seven warm tabs, 30 switches, median / p95 / max | 52.27 / 101.03 / 126.66 ms |
+| App footprint after switching | 63.4 MB |
+| Quiet foreground CPU, ten seconds | 0.109% |
+
+Tab switching narrowly missed the 100 ms p95 target. The launch sample exceeded 1.5 s, and the short quiet sample exceeded 0.1%. Neither is equivalent to the full release protocol. Recheck under controlled load, profile startup and compare sustained idle use before making performance claims.

@@ -1,0 +1,124 @@
+import Foundation
+
+public struct Reference: Codable, Hashable, Identifiable, Sendable {
+    public let name: String
+    public let oid: String
+    public var id: String { name }
+    public var short: String { String(name.split(separator: "/", maxSplits: 2).last ?? "") }
+    public var local: Bool { name.hasPrefix("refs/heads/") }
+    public var remote: Bool { name.hasPrefix("refs/remotes/") }
+    public var tag: Bool { name.hasPrefix("refs/tags/") }
+    public init(name: String, oid: String) { self.name = name; self.oid = oid }
+}
+
+public struct Checkout: Sendable, Hashable, Identifiable {
+    public let path: String
+    public let branch: String?
+    public let oid: String
+    public var id: String { path }
+    public var label: String { branch.map { String($0.dropFirst(11)) } ?? "Detached · " + oid.prefix(8) }
+}
+
+public struct Commit: Identifiable, Sendable, Hashable {
+    public let id: String
+    public let parents: [String]
+    public let author: String
+    public let date: Date
+    public let subject: String
+
+    public static func parse(_ data: Data) throws -> [Commit] {
+        let f = data.split(separator: 0, omittingEmptySubsequences: false)
+        guard f.count % 5 == 1, f.last?.isEmpty == true else { throw GitFailure("Incomplete history response.") }
+        func field(_ i: Int) -> String { String(decoding: f[i], as: UTF8.self) }
+        return try stride(from: 0, to: f.count-1, by: 5).map { i in
+            try Task.checkCancellation()
+            return Commit(id: field(i), parents: field(i+1).split(separator: " ").map(String.init), author: field(i+2),
+                          date: Date(timeIntervalSince1970: Double(field(i+3)) ?? 0), subject: field(i+4))
+        }
+    }
+}
+
+public struct Change: Codable, Hashable, Identifiable, Sendable {
+    public let status: String
+    public let path: String
+    public var id: Data { Data(path.utf8) }
+    public static func parse(_ data: Data) throws -> [Change] {
+        let f = data.split(separator: 0)
+        guard f.count.isMultiple(of: 2) else { throw GitFailure("Incomplete file list.") }
+        return try stride(from: 0, to: f.count, by: 2).map { i in
+            guard let name = String(data: f[i+1], encoding: .utf8) else { throw GitFailure("A path is not representable as UTF-8.") }
+            return Change(status: String(decoding: f[i], as: UTF8.self), path: name)
+        }
+    }
+}
+
+public struct Comparison: Sendable {
+    public let source, target: Reference
+    public let base: String
+    public let count: Int
+    public let files: [Change]
+    public func outdated(in refs: [Reference]) -> Bool {
+        !refs.contains(source) || !refs.contains(target)
+    }
+}
+
+public struct Snapshot: Sendable {
+    public let current: Checkout
+    public let trees: [Checkout]
+    public let refs: [Reference]
+    public let commits: [Commit]
+    public let lanes: [Lane]
+    public let labels: [String: [Reference]]
+    init(current: Checkout, trees: [Checkout], refs: [Reference], commits: [Commit]) {
+        self.current = current
+        self.trees = trees
+        self.refs = refs
+        self.commits = commits
+        labels = Dictionary(grouping: refs, by: \.oid)
+        lanes = Lane.layout(commits)
+    }
+}
+
+/// Each row carries the entering and leaving segments to avoid restarting the graph while scrolling.
+public struct Lane: Sendable {
+    public struct Edge: Sendable {
+        public let from, to, color: Int
+    }
+    public let column, color: Int
+    public let incoming: Bool
+    public let through, outgoing: [Edge]
+
+    public static func layout(_ commits: [Commit]) -> [Lane] {
+        var pending: [(id: String, color: Int)] = []
+        var next = 0
+        return commits.map { commit in
+            let index = pending.firstIndex { $0.id == commit.id }
+            let x = index ?? pending.count
+            let color = index.map { pending[$0].color } ?? next
+            if index == nil { next += 1 }
+            let before = pending
+            if let index { pending.remove(at: index) }
+            var links: [Edge] = []
+            for (offset, p) in commit.parents.enumerated() {
+                let col: Int
+                if let found = pending.firstIndex(where: { $0.id == p }) {
+                    col = found
+                } else {
+                    col = min(x+offset,pending.count)
+                    pending.insert((p, offset == 0 ? color : next), at: col)
+                    if offset > 0 { next += 1 }
+                }
+                links.append(Edge(from: x, to: col, color: pending[col].color))
+            }
+            let positions = Dictionary(uniqueKeysWithValues: pending.enumerated().map { ($1.id, $0) })
+            let continuing: [Edge] = before.enumerated().compactMap { i, item in
+                guard let to = positions[item.id] else { return nil }
+                return Edge(from: i, to: to, color: item.color)
+            }
+            let outgoing = zip(commit.parents,links).map { parent, edge in
+                Edge(from: x, to: positions[parent] ?? edge.to, color: edge.color)
+            }
+            return Lane(column: x, color: color, incoming: index != nil, through: continuing, outgoing: outgoing)
+        }
+    }
+}
