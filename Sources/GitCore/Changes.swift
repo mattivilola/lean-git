@@ -45,9 +45,10 @@ public struct EditPreview: Sendable {
     public let diff: String
     let bytes: Data
     let pieces: [Data]
-    public var allowsLines:Bool {
-        !pieces.isEmpty && !diff.contains("\\ No newline at end of file") && !diff.contains("\r")
-    }
+    // Computed once off the main thread: SwiftUI reads these on every body evaluation.
+    public let allowsLines:Bool
+    public let hunks:[String]
+    public let patch:Patch
 
     /// Keep the index side of every unselected edit as context, then let Git recount the hunk.
     func singleLine(_ number:Int) throws -> Data {
@@ -72,10 +73,6 @@ public struct EditPreview: Sendable {
             else { try requireState(line.first == "+" || line.first == "-","Unsupported line in patch.") }
         }
         return Data((patch.joined(separator:"\n")+"\n").utf8)
-    }
-
-    public var hunks:[String] {
-        pieces.map { String(decoding:$0,as:UTF8.self).components(separatedBy:"\n").first { $0.hasPrefix("@@ ") } ?? "" }
     }
 }
 
@@ -116,7 +113,10 @@ extension Repository {
                 pieces = parts.dropFirst().map { Data((parts[0] + "\n@@ " + $0 + ($0.hasSuffix("\n") ? "" : "\n")).utf8) }
             }
         }
-        return EditPreview(edit:edit,diff:diff,bytes:bytes,pieces:pieces)
+        return EditPreview(edit:edit,diff:diff,bytes:bytes,pieces:pieces,
+                           allowsLines:!pieces.isEmpty && !diff.contains("\\ No newline at end of file") && !diff.contains("\r"),
+                           hunks:pieces.map { String(decoding:$0,as:UTF8.self).components(separatedBy:"\n").first { $0.hasPrefix("@@ ") } ?? "" },
+                           patch:Patch(diff))
     }
 
     func withReadyCheckout<T>(_ branch:Reference, _ body:(OperationStore) throws -> T) throws -> T {

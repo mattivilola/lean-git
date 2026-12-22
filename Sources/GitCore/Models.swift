@@ -8,6 +8,7 @@ public struct Reference: Codable, Hashable, Identifiable, Sendable {
     public var local: Bool { name.hasPrefix("refs/heads/") }
     public var remote: Bool { name.hasPrefix("refs/remotes/") }
     public var tag: Bool { name.hasPrefix("refs/tags/") }
+    public func matches(_ query:String) -> Bool { short.localizedCaseInsensitiveContains(query) }
     public init(name: String, oid: String) { self.name = name; self.oid = oid }
 }
 
@@ -88,6 +89,34 @@ public struct Snapshot: Sendable {
         labels = Dictionary(grouping: refs, by: \.oid)
         lanes = Lane.layout(commits)
     }
+
+    /// Indexes of the commits matching a history search.
+    public func search(_ query:String) throws -> [Int] {
+        guard !query.isEmpty else { return Array(commits.indices) }
+        var result = [Int]()
+        for (i,c) in commits.enumerated() {
+            if i.isMultiple(of:256) { try Task.checkCancellation() }
+            if c.subject.localizedCaseInsensitiveContains(query) || c.author.localizedCaseInsensitiveContains(query)
+                || c.id.hasPrefix(query) { result.append(i) }
+        }
+        return result
+    }
+
+    public func filterBranches(_ query:String) throws -> BranchMatches {
+        try Task.checkCancellation()
+        let local = locals.rows(expanded:[],query:query)
+        try Task.checkCancellation()
+        let remote = remotes.rows(expanded:[],query:query)
+        try Task.checkCancellation()
+        return BranchMatches(query:query,locals:local,remotes:remote,
+                             tags:query.isEmpty ? tags : tags.filter { $0.matches(query) })
+    }
+}
+
+public struct BranchMatches: Sendable {
+    public let query:String
+    public let locals, remotes:[BranchFolders.Row]
+    public let tags:[Reference]
 }
 
 /// Each row carries the entering and leaving segments to avoid restarting the graph while scrolling.

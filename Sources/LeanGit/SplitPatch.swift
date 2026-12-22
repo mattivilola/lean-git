@@ -27,8 +27,8 @@ struct SplitPatch: View {
                     }
                 }
             }
-        }.task(id:tab.patch.count) {
-            let lines = tab.patch
+        }.task(id:tab.patch.lines) {
+            let lines = tab.patch.lines
             let result = await Task.detached(priority:.userInitiated) { SplitLine.align(lines) }.value
             if !Task.isCancelled { rows = result }
         }

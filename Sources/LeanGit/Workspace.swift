@@ -42,8 +42,8 @@ private final class Watch {
 }
 
 @MainActor
-private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
-    let worker = Task.detached(priority: .userInitiated, operation: operation)
+private func read<T: Sendable>(priority:TaskPriority = .userInitiated,_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+    let worker = Task.detached(priority: priority, operation: operation)
     return try await withTaskCancellationHandler {
         let value = try await worker.value
         try Task.checkCancellation()
@@ -51,10 +51,24 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     } onCancel: { worker.cancel() }
 }
 
+/// Search indexes are only valid for the snapshot they were computed on, so they travel together.
+struct HistoryFilter: Sendable {
+    let snapshot: Snapshot
+    let query: String
+    let indexes: [Int]
+}
+
 @MainActor @Observable final class Session: Identifiable {
+    // One memory budget for all tabs.
+    private static let cache = ReviewCache()
     let id = UUID()
     let repo: Repository
-    var snapshot: Snapshot?
+    var snapshot: Snapshot? {
+        didSet {
+            if !search.isEmpty { searchHistory() }
+            if !filter.isEmpty { filterBranches() }
+        }
+    }
     @ObservationIgnored var activity: (head: String, refs: [Reference], times: [Int], sampled: Date)?
     var sheet: OperationSheet?
     var busy: String?
@@ -70,11 +84,12 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     var stale = false
     var changes: [Change] = []
     var file: Change?
-    var patch: [String] = []
+    var patch = Patch()
     var loading = false
     var reading = false
     var error: String?
-    var filter = ""
+    var filter = "" { didSet { if filter != oldValue { filterBranches() } } }
+    private(set) var branchMatches: BranchMatches?
     var expanded: Set<String> = []
     private var drafts = [String:String]()
     var draft:String {
@@ -97,7 +112,9 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
             expanded.insert(parts.joined(separator:"/"))
         }
     }
-    var search = ""
+    var search = "" { didSet { if search != oldValue { searchHistory() } } }
+    private(set) var historyFilter: HistoryFilter?
+    var findRequested = false
     var limit = 300
     @ObservationIgnored var reviewAnchor: String?
     @ObservationIgnored var patchOrigin = NSPoint.zero
@@ -105,6 +122,11 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     @ObservationIgnored private var refreshJob: Task<Void,Never>?
     @ObservationIgnored private var reviewJob: Task<Void,Never>?
     @ObservationIgnored private var patchJob: Task<Void,Never>?
+    @ObservationIgnored private var staleJob: Task<Void,Never>?
+    @ObservationIgnored private var preloadJob: Task<Void,Never>?
+    @ObservationIgnored private var searchJob: Task<Void,Never>?
+    @ObservationIgnored private var filterJob: Task<Void,Never>?
+    @ObservationIgnored private var lastSelect: ContinuousClock.Instant?
     private var refreshAgain = false
     private var active = false
     @ObservationIgnored var refreshes = 0
@@ -117,7 +139,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     var branches: [Reference] { snapshot?.branches ?? [] }
     var selectedRef: Reference? { branches.first { $0.name == source } }
     var targetRef: Reference? { branches.first { $0.name == destination } }
-    var canCompare: Bool { source != destination && selectedRef != nil && targetRef != nil && !loading }
+    var canCompare: Bool { source != destination && selectedRef != nil && targetRef != nil }
     var before: String? { if let comparison { return comparison.base }; return selection?.parents.first }
     var after: String? { comparison?.source.oid ?? selection?.id }
 
@@ -135,12 +157,14 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     func deactivate() {
         active = false
         debounce?.cancel()
+        preloadJob?.cancel()
         watch = nil
         refreshJob?.cancel()
         refreshAgain = false
         loading = false
     }
     func refresh(force:Bool = false) {
+        if force { Self.cache.removeAll() }
         guard active, NSApp?.isHidden != true else { return }
         debounce?.cancel()
         debounce = nil
@@ -226,27 +250,57 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
         closePatch()
         error = nil
         stale = false
-        changes = []
         comparison = nil
-        reading = true
     }
     func select(_ commit: Commit) {
+        let now = ContinuousClock.now
+        // A held arrow key should not launch Git for every row it passes.
+        let burst = lastSelect.map { now - $0 < .milliseconds(120) } ?? false
+        lastSelect = now
         startReview()
         selection = commit
+        let before = commit.parents.first, after = commit.id
+        if let files = Self.cache.files(repo,before,after) {
+            staleJob?.cancel()
+            changes = files
+            reading = false
+            preloadFiles()
+            return
+        }
+        // Keep the previous list for quick loads to avoid a blank frame, but not for slow ones.
+        // A pending deadline carries over, so a held arrow key cannot keep extending it.
+        if !reading {
+            staleJob = Task { [weak self] in
+                do { try await Task.sleep(for:.milliseconds(150)) } catch { return }
+                if !Task.isCancelled { self?.changes = [] }
+            }
+        }
+        reading = true
         reviewJob = Task { [weak self, repo] in
             do {
-                let files = try await read { try repo.changes(from: commit.parents.first, to: commit.id) }
-                self?.changes = files
+                if burst { try await Task.sleep(for:.milliseconds(80)) }
+                let files = try await read { try repo.changes(from: before, to: after) }
+                guard let self else { return }
+                staleJob?.cancel()
+                Self.cache.store(files:files,repo,before,after)
+                changes = files
+                reading = false
+                preloadFiles()
             } catch {
                 if Task.isCancelled { return }
+                self?.staleJob?.cancel()
+                self?.changes = []
                 self?.error = error.localizedDescription
+                self?.reading = false
             }
-            self?.reading = false
         }
     }
     func compare() {
         guard canCompare, let from = selectedRef, let to = targetRef else { return }
         startReview()
+        staleJob?.cancel()
+        changes = []
+        reading = true
         UserDefaults.standard.set(to.name, forKey: "target."+repo.path)
         selection = nil
         reviewJob = Task { [weak self, repo] in
@@ -265,27 +319,96 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     }
     func closePatch() {
         patchJob?.cancel()
+        preloadJob?.cancel()
         patchOrigin = .zero
         file = nil
-        patch = []
+        patch = Patch()
     }
     func show(_ change: Change) {
-        guard let after else { return }
+        // While reading, the visible list may still belong to the previous commit.
+        guard !reading, let after else { return }
         closePatch()
         file = change
-        patchJob = Task { [weak self, before, repo] in
+        let before = before
+        if let cached = Self.cache.patch(repo,before,after,change.path) {
+            patch = cached
+            preloadPatches(around:change)
+            return
+        }
+        patchJob = Task { [weak self, repo] in
             do {
-                let lines = try await read {
-                    let text = try repo.patch(from: before, to: after, path: change.path)
-                    return text.replacingOccurrences(of:"\r\n",with:"\n").split(separator: "\n", omittingEmptySubsequences: false).map { line in
-                        line.utf8.count > 8192 ? String(decoding: line.utf8.prefix(8192), as: UTF8.self) + " … [line clipped]" : String(line)
-                    }
-                }
-                self?.patch = lines
+                let loaded = try await read { Patch(try repo.patch(from: before, to: after, path: change.path)) }
+                guard let self else { return }
+                Self.cache.store(patch:loaded,repo,before,after,change.path)
+                patch = loaded
+                preloadPatches(around:change)
             } catch {
                 if !Task.isCancelled { self?.error = error.localizedDescription; self?.file = nil }
             }
         }
+    }
+
+    /// Read what the next arrow key is likely to ask for. Failures surface when it is actually opened.
+    private func preload(_ work:@escaping @MainActor (Session) async -> Void) {
+        preloadJob?.cancel()
+        guard active else { return }
+        preloadJob = Task { [weak self] in
+            do { try await Task.sleep(for:.milliseconds(120)) } catch { return }
+            if let self, !Task.isCancelled { await work(self) }
+        }
+    }
+    private func preloadFiles() {
+        preload { tab in
+            guard let id = tab.selection?.id, let commits = tab.historyFilter?.snapshot.commits ?? tab.snapshot?.commits else { return }
+            let order = tab.historyFilter?.indexes ?? Array(commits.indices)
+            guard let i = order.firstIndex(where:{ commits[$0].id == id }) else { return }
+            for commit in [i+1,i-1].filter(order.indices.contains).map({ commits[order[$0]] }) {
+                let repo = tab.repo, before = commit.parents.first
+                if Task.isCancelled { return }
+                if Self.cache.files(repo,before,commit.id) != nil { continue }
+                guard let files = try? await read(priority:.utility, { try repo.changes(from:before,to:commit.id) }) else { continue }
+                Self.cache.store(files:files,repo,before,commit.id)
+            }
+        }
+    }
+    private func preloadPatches(around change:Change) {
+        preload { tab in
+            guard let after = tab.after, let i = tab.changes.firstIndex(of:change) else { return }
+            let repo = tab.repo, before = tab.before
+            for path in [i+1,i-1].filter(tab.changes.indices.contains).map({ tab.changes[$0].path }) {
+                if Task.isCancelled { return }
+                if Self.cache.patch(repo,before,after,path) != nil { continue }
+                guard let loaded = try? await read(priority:.utility, { Patch(try repo.patch(from:before,to:after,path:path)) }) else { continue }
+                Self.cache.store(patch:loaded,repo,before,after,path)
+            }
+        }
+    }
+
+    private func searchHistory() {
+        searchJob?.cancel()
+        guard let snapshot, !search.isEmpty else { historyFilter = nil; return }
+        let query = search
+        searchJob = derive({ HistoryFilter(snapshot:snapshot,query:query,indexes:try snapshot.search(query)) }) { $0.historyFilter = $1 }
+    }
+    private func filterBranches() {
+        filterJob?.cancel()
+        guard let snapshot, !filter.isEmpty else { branchMatches = nil; return }
+        let query = filter
+        filterJob = derive({ try snapshot.filterBranches(query) }) { $0.branchMatches = $1 }
+    }
+    private func derive<T:Sendable>(_ work:@escaping @Sendable () throws -> T,
+                                    done:@escaping @MainActor (Session,T) -> Void) -> Task<Void,Never> {
+        Task { [weak self] in
+            do {
+                try await Task.sleep(for:.milliseconds(50))
+                let value = try await read(work)
+                if let self { done(self,value) }
+            } catch {}
+        }
+    }
+    func findCommit() {
+        closePatch()
+        findRequested = true
     }
 }
 

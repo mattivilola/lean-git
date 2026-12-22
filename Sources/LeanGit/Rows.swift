@@ -6,10 +6,10 @@ struct Rows: NSViewRepresentable {
     let tab: Session
     let snapshot: Snapshot
     let query: String
+    let matches: [Int]?
     let selected: String?
     let file: Change?
-    let lines: [String]
-    let loading: Bool
+    let lines: Patch
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSScrollView {
@@ -80,13 +80,9 @@ struct Rows: NSViewRepresentable {
                 table.rowHeight = diff ? 21 : 29
                 view.hasHorizontalScroller = diff
                 table.columnAutoresizingStyle = diff ? .noColumnAutoresizing : .lastColumnOnlyAutoresizingStyle
-                let length = diff ? next.lines.lazy.map { $0.utf8.count }.max() ?? 0 : 0
-                table.tableColumns.first?.width = diff ? max(1200,view.bounds.width,CGFloat(length)*9+70) : view.bounds.width
-                indexes = diff ? [] : next.snapshot.commits.indices.filter { i in
-                    let c = next.snapshot.commits[i]
-                    return next.query.isEmpty || c.subject.localizedCaseInsensitiveContains(next.query)
-                        || c.author.localizedCaseInsensitiveContains(next.query) || c.id.hasPrefix(next.query)
-                }
+                let length = diff ? next.lines.lines.lazy.map { $0.utf8.count }.max() ?? 0 : 0
+                table.tableColumns.first?.width = diff ? max(1200,view.bounds.width,CGFloat(length)*9+114) : view.bounds.width
+                indexes = diff ? [] : next.matches ?? Array(next.snapshot.commits.indices)
                 table.reloadData()
                 if !diff {
                     let preserve = changedTab || (old.query == next.query && !changedFile)
@@ -138,10 +134,11 @@ struct Rows: NSViewRepresentable {
             let cell = tableView.makeView(withIdentifier: key, owner: self) as? RowView ?? RowView()
             cell.identifier = key
             if model.file != nil {
-                guard model.lines.indices.contains(row) else { return nil }
+                guard model.lines.lines.indices.contains(row) else { return nil }
                 cell.toolTip = nil
-                cell.content = .line(row+1, model.lines[row])
-                cell.setAccessibilityLabel(model.lines[row])
+                let number = model.lines.numbers[row]
+                cell.content = .line(old:number.old,new:number.new,model.lines.lines[row])
+                cell.setAccessibilityLabel(model.lines.lines[row])
             } else {
                 guard indexes.indices.contains(row), model.snapshot.commits.indices.contains(indexes[row]) else { return nil }
                 let i = indexes[row]
@@ -164,7 +161,7 @@ struct Rows: NSViewRepresentable {
 final class RowView: NSTableCellView {
     enum Content {
         case commit(Commit,Lane,String?,Bool,String,Bool)
-        case line(Int,String)
+        case line(old:Int?,new:Int?,String)
     }
     var content: Content? { didSet { needsLayout = true; needsDisplay = true } }
     override var isFlipped: Bool { true }
@@ -187,7 +184,7 @@ final class RowView: NSTableCellView {
         let ink = selected ? NSColor.white : .labelColor
         let quiet = selected ? NSColor.white.withAlphaComponent(0.86) : .secondaryLabelColor
         var used = 0
-        func text(_ s: String, _ x: CGFloat, _ w: CGFloat, _ color: NSColor, _ font: NSFont) {
+        func text(_ s: String, _ x: CGFloat, _ w: CGFloat, _ color: NSColor, _ font: NSFont, _ alignment: NSTextAlignment = .left) {
             guard w > 0 else { return }
             let label = labels[used]
             used += 1
@@ -195,13 +192,16 @@ final class RowView: NSTableCellView {
             label.stringValue = s
             label.font = font
             label.textColor = color
+            label.alignment = alignment
             let h = ceil(label.intrinsicContentSize.height)
             label.frame = NSRect(x:x,y:floor(bounds.midY-h/2),width:w,height:h)
         }
         switch content {
-        case let .line(number,line):
-            text(String(number),10,46,quiet,.monospacedDigitSystemFont(ofSize:11,weight:.regular))
-            text(line,60,bounds.width-66,ink,.monospacedSystemFont(ofSize:12,weight:.regular))
+        case let .line(old,new,line):
+            let digits = NSFont.monospacedDigitSystemFont(ofSize:11,weight:.regular)
+            text(old.map(String.init) ?? "",4,44,quiet,digits,.right)
+            text(new.map(String.init) ?? "",50,44,quiet,digits,.right)
+            text(line,104,bounds.width-110,ink,.monospacedSystemFont(ofSize:12,weight:.regular))
         case let .commit(c,_,label,head,date,showGraph):
             if let label {
                 text((head ? "✓ " : "") + label,14,refs-23,ink,.systemFont(ofSize:11,weight:.medium))
@@ -218,7 +218,7 @@ final class RowView: NSTableCellView {
         let selected = backgroundStyle == .emphasized
         let center = bounds.midY
         switch content {
-        case let .line(_,line):
+        case let .line(_,_,line):
             let mark: NSColor? = line.hasPrefix("+") ? .systemGreen : line.hasPrefix("-") ? .systemRed : line.hasPrefix("@@") ? .systemBlue : nil
             if !selected, let mark { mark.withAlphaComponent(0.11).setFill(); bounds.fill() }
         case let .commit(c,lane,label,head,_,showGraph):

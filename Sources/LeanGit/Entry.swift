@@ -80,6 +80,8 @@ import GitCore
                 Button("Preview Merge & Push…") {
                     if let tab = work.active, let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
                 }.keyboardShortcut("m",modifiers:[.command,.shift])
+                Button("Find Commit…") { work.active?.findCommit() }.keyboardShortcut("f")
+                    .disabled(work.active?.snapshot == nil || work.active?.sheet != nil || work.picker)
                 Button("Back to History") { work.active?.closePatch() }.keyboardShortcut(.escape,modifiers:[])
                 Divider()
                 ForEach(Array(work.tabs.prefix(9).enumerated()),id:\.element.id) { index,tab in
@@ -96,6 +98,8 @@ struct WorkspaceView: View {
     @State private var sidebar = true
     @State private var inspector = true
     @State private var find = ""
+    @FocusState private var finding: Bool
+    private var found: [Session] { work.tabs.filter { find.isEmpty || $0.repo.path.localizedCaseInsensitiveContains(find) } }
     var body: some View {
         VStack(spacing:0) {
             if let tab = work.active {
@@ -149,24 +153,32 @@ struct WorkspaceView: View {
                         Button("Sync",systemImage:"arrow.up.arrow.down") { tab.reviewSync() }.help("Review pull or push ⇧⌘S")
                     }.disabled(tab.busy != nil)
                 }
-                if work.active?.loading == true { ProgressView().controlSize(.small) }
-                Button("Refresh",systemImage:"arrow.clockwise") { work.active?.refresh(force:true) }
+                Button { work.active?.refresh(force:true) } label: {
+                    Label { Text("Refresh") } icon: { RefreshIcon(loading:work.active?.loading == true) }
+                }.accessibilityLabel("Refresh").help("Refresh ⌘R")
                 Button("Switch repository",systemImage:"magnifyingglass") { work.picker = true }
                 Button("Toggle inspector",systemImage:"sidebar.right") { inspector.toggle() }
             }
         }
         .sheet(isPresented:$work.picker) {
             VStack {
-                TextField("Find repository or worktree",text:$find).textFieldStyle(.roundedBorder)
-                List(work.tabs.filter { find.isEmpty || $0.repo.path.localizedCaseInsensitiveContains(find) }) { tab in
+                TextField("Find repository or worktree",text:$find).textFieldStyle(.roundedBorder).focused($finding)
+                    .onSubmit {
+                        guard !find.isEmpty, let first = found.first else { return }
+                        work.focus(first); work.picker = false
+                    }
+                let matches = found
+                List(matches) { tab in
                     Button { work.focus(tab); work.picker = false } label: {
                         VStack(alignment:.leading) { Text(tab.repo.name).bold(); Text(tab.repo.path).foregroundStyle(.secondary) }
                             .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                        .listRowBackground(!find.isEmpty && tab === matches.first ? LeanBrand.accent.opacity(0.13) : Color.clear)
                 }
                 HStack { Button("Open Repository…") { work.picker = false; work.choose() }; Spacer()
                     Button("Done") { work.picker = false }.keyboardShortcut(.cancelAction) }
             }.padding().frame(width:510,height:360)
+                .onAppear { find = ""; finding = true }
         }
         .alert("Unable to open repository",isPresented: Binding(get:{work.openError != nil},set:{_ in work.openError = nil})) {
             Button("OK") { work.openError = nil }
@@ -187,7 +199,7 @@ struct Sidebar: View {
             TextField("Filter branches and tags",text:$tab.filter).textFieldStyle(.roundedBorder).padding(10)
             if let snapshot = tab.snapshot {
                 List {
-                    outline("Local",snapshot.locals,snapshot.localCount,$showLocal)
+                    outline("Local",snapshot.locals,tab.branchMatches?.locals,snapshot.localCount,$showLocal)
                     DisclosureGroup(isExpanded:$showTrees) {
                         ForEach(snapshot.trees) { tree in
                             Button { work.open(tree.path) } label: {
@@ -196,7 +208,7 @@ struct Sidebar: View {
                             }.buttonStyle(.plain).help(tree.path)
                         }
                     } label: { title("Worktrees",snapshot.trees.count) }
-                    outline("Remotes",snapshot.remotes,snapshot.branches.count-snapshot.localCount,$showRemote)
+                    outline("Remotes",snapshot.remotes,tab.branchMatches?.remotes,snapshot.branches.count-snapshot.localCount,$showRemote)
                     tags(snapshot.tags)
                 }.listStyle(.sidebar)
             } else { Spacer() }
@@ -215,9 +227,9 @@ struct Sidebar: View {
     func title(_ name:String,_ count:Int) -> some View {
         HStack { Text(name).fontWeight(.semibold); Spacer(); Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
     }
-    func outline(_ name:String,_ folders:BranchFolders,_ total:Int,_ expanded:Binding<Bool>) -> some View {
-        let filtering = !tab.filter.isEmpty
-        let rows = expanded.wrappedValue || filtering ? folders.rows(expanded:tab.expanded,query:tab.filter) : []
+    func outline(_ name:String,_ folders:BranchFolders,_ matches:[BranchFolders.Row]?,_ total:Int,_ expanded:Binding<Bool>) -> some View {
+        let filtering = tab.branchMatches != nil
+        let rows = matches ?? (expanded.wrappedValue ? folders.rows(expanded:tab.expanded,query:"") : [])
         return DisclosureGroup(isExpanded:filtering ? .constant(true) : expanded) {
             ForEach(rows) { row in
                 Group {
@@ -240,9 +252,10 @@ struct Sidebar: View {
         } label: { title(name,filtering ? rows.filter { $0.ref != nil }.count : total) }
     }
     func tags(_ refs:[Reference]) -> some View {
-        let matches = tab.filter.isEmpty ? refs : refs.filter { $0.short.localizedCaseInsensitiveContains(tab.filter) }
-        return DisclosureGroup(isExpanded:tab.filter.isEmpty ? $showTags : .constant(true)) {
-            if showTags || !tab.filter.isEmpty {
+        let filtering = tab.branchMatches != nil
+        let matches = tab.branchMatches?.tags ?? refs
+        return DisclosureGroup(isExpanded:filtering ? .constant(true) : $showTags) {
+            if showTags || filtering {
                 ForEach(matches) { ref in branch(ref,ref.short) }
             }
         } label: { title("Tags",matches.count) }
@@ -292,6 +305,7 @@ struct Sidebar: View {
 
 struct History: View {
     @State private var split = false
+    @FocusState private var searching: Bool
     @Bindable var tab: Session
     var body: some View {
         VStack(spacing:0) {
@@ -344,6 +358,7 @@ struct History: View {
                         Text("\(snapshot.commits.count) loaded").foregroundStyle(.secondary)
                         Spacer()
                         TextField("Search loaded commits",text:$tab.search).textFieldStyle(.roundedBorder).frame(maxWidth:210)
+                            .focused($searching).help("Find commits ⌘F")
                     }
                 }.padding(.horizontal,13).frame(height:39)
                 Divider()
@@ -352,8 +367,9 @@ struct History: View {
                 } else if split, let file = tab.file {
                     SplitPatch(tab:tab).id(file.id)
                 } else {
-                    Rows(tab:tab,snapshot:snapshot,query:tab.search,selected:tab.selection?.id,file:tab.file,lines:tab.patch,loading:tab.loading)
-                        .overlay { if tab.file != nil && tab.patch.isEmpty { ProgressView() } }
+                    Rows(tab:tab,snapshot:tab.historyFilter?.snapshot ?? snapshot,query:tab.historyFilter?.query ?? "",
+                         matches:tab.historyFilter?.indexes,selected:tab.selection?.id,file:tab.file,lines:tab.patch)
+                        .overlay { if tab.file != nil && tab.patch.isEmpty { DelayedProgress() } }
                 }
                 Divider()
                 HStack {
@@ -361,7 +377,7 @@ struct History: View {
                         Button("Jump to HEAD") { if let c = snapshot.commits.first(where: { $0.id == snapshot.current.oid }) { tab.search = ""; tab.select(c) } }
                         Spacer()
                         if snapshot.commits.count == tab.limit && tab.limit < 10000 {
-                            Button("Load older commits") { tab.limit = min(tab.limit * 3,10000); tab.refresh() }.disabled(tab.loading)
+                            Button("Load older commits") { tab.limit = min(tab.limit * 3,10000); tab.refresh() }
                         }
                     } else {
                         Picker("Layout",selection:$split) {
@@ -374,6 +390,11 @@ struct History: View {
                 }.padding(.horizontal,12).frame(height:39).controlSize(.small)
             } else if tab.loading { Spacer(); ProgressView(); Spacer() }
             else { ContentUnavailableView("Checkout unavailable",systemImage:"folder.badge.questionmark") }
+        }.onChange(of:tab.findRequested,initial:true) {
+            guard tab.findRequested else { return }
+            tab.findRequested = false
+            // The field is absent while a patch is open; focus it once the view has caught up.
+            Task { @MainActor in searching = true }
         }
     }
     func branchMenu(_ ref:Reference?,placeholder:String,choice:Binding<String>) -> some View {
@@ -417,7 +438,7 @@ struct Details: View {
                 Text("Changed files").fontWeight(.semibold)
                 Text("\(tab.changes.count)").foregroundStyle(.secondary)
                 Spacer()
-                if tab.reading { ProgressView().controlSize(.small) }
+                if tab.reading { DelayedProgress().controlSize(.small) }
             }.padding(.horizontal,15).frame(height:40)
             if tab.changes.count > 8 || !filter.isEmpty {
                 TextField("Filter paths",text:$filter).textFieldStyle(.roundedBorder).padding(.horizontal,12)
@@ -435,9 +456,11 @@ struct Details: View {
                             if !dir.isEmpty { Text(dir).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                         }
                     }.padding(.vertical,4).help(file.path).tag(file.id)
-                    .contextMenu { Button("Blame & History…") { tab.inspect(file) }.disabled(tab.busy != nil) }
+                    .contextMenu { Button("Blame & History…") { tab.inspect(file) }.disabled(tab.busy != nil || tab.reading) }
                 }
             }.listStyle(.inset)
+                // Not .disabled, which would dim the list on every quick load.
+                .allowsHitTesting(!tab.reading)
                 .onChange(of:tab.id) { filter = "" }
         }
     }
@@ -450,8 +473,11 @@ private struct BranchPicker: View {
     @Binding var choice: String
     @State private var showing = false
     @State private var query = ""
+    @State private var found: (query:String,refs:[Reference])?
+    @FocusState private var finding: Bool
+    private struct Search: Equatable { let query:String; let branches:[Reference] }
     var body: some View {
-        Button { query = ""; showing = true } label: {
+        Button { query = ""; found = nil; showing = true } label: {
             HStack(spacing:5) {
                 Image(systemName:"arrow.triangle.branch")
                 Text(ref?.short ?? placeholder).lineLimit(1).truncationMode(.middle)
@@ -460,8 +486,16 @@ private struct BranchPicker: View {
         }.frame(maxWidth:210).help(placeholder)
             .popover(isPresented:$showing) {
                 VStack {
-                    TextField("Find a branch",text:$query).textFieldStyle(.roundedBorder)
-                    List(tab.branches.filter { query.isEmpty || $0.short.localizedCaseInsensitiveContains(query) }) { item in
+                    TextField("Find a branch",text:$query).textFieldStyle(.roundedBorder).focused($finding)
+                        .onSubmit {
+                            // Match the current query here; the listed results may lag behind typing.
+                            guard !query.isEmpty, let first = tab.branches.first(where: { $0.matches(query) }) else { return }
+                            choice = first.name
+                            showing = false
+                        }
+                    let listed = query.isEmpty ? tab.branches : found?.refs ?? tab.branches
+                    let first = !query.isEmpty && found?.query == query ? listed.first?.id : nil
+                    List(listed) { item in
                         Button { choice = item.name; showing = false } label: {
                             HStack {
                                 Image(systemName:item.remote ? "cloud" : "arrow.triangle.branch")
@@ -470,8 +504,43 @@ private struct BranchPicker: View {
                                 if item.name == choice { Image(systemName:"checkmark") }
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain).help(item.name)
+                            .listRowBackground(item.id == first ? LeanBrand.accent.opacity(0.13) : Color.clear)
                     }
                 }.padding(12).frame(width:345,height:340)
+                    .onAppear { finding = true }
+                    .task(id:Search(query:query,branches:tab.branches)) {
+                        guard !query.isEmpty else { found = nil; return }
+                        let query = query, branches = tab.branches
+                        let refs = await Task.detached(priority:.userInitiated) { branches.filter { $0.matches(query) } }.value
+                        if !Task.isCancelled { found = (query,refs) }
+                    }
+            }
+    }
+}
+
+/// Stays invisible through fast loads so they do not flash a spinner.
+struct DelayedProgress: View {
+    @State private var visible = false
+    var body: some View {
+        ProgressView().opacity(visible ? 1 : 0).accessibilityHidden(!visible)
+            .task {
+                do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+                visible = true
+            }
+    }
+}
+
+/// Turns the icon while a refresh is slow. Replacing it with a spinner would resize the toolbar item.
+private struct RefreshIcon: View {
+    let loading: Bool
+    @State private var slow = false
+    var body: some View {
+        Image(systemName:"arrow.clockwise").symbolEffect(.rotate,options:.repeat(.continuous),isActive:slow)
+            .task(id:loading) {
+                slow = false
+                guard loading else { return }
+                do { try await Task.sleep(for:.milliseconds(300)) } catch { return }
+                slow = true
             }
     }
 }

@@ -59,6 +59,8 @@ For a paused operation, choose **Repository → Resolve & Continue**. Compare bo
 | Pull or Push | ⇧⌘S | Review the destination, exact tip IDs and incoming or outgoing commits |
 | Resolve & Continue | ⇧⌘R | Review conflicts and resume a recognized local operation |
 | Refresh | ⌘R | Read local history and branches again |
+| Find commits | ⌘F | Search loaded commits by subject, author or commit ID |
+| Review then commit | ⌘↩ | In the Changes panel, show the staged patch, then press again to commit it |
 
 Select a file to inspect it. Stage or unstage the file, choose a hunk or click the plus or minus beside a changed line. Replacements have a removal and an addition. Check both. **Review Staged** shows what goes into the next commit. Type a message and choose **Commit Staged**. The clock menu beside the draft lets you reuse recent messages or amend the last non-merge commit. Amend changes the commit ID and keeps a local recovery ref. Avoid rewriting published commits. A failed hook leaves your draft in the current session. Reload the panel after editing files or changing the index elsewhere. Pause other writers while staging and committing.
 

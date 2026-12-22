@@ -10,7 +10,7 @@ extension Session {
         }) { self.sheet = .history($0) }
     }
     func inspect(_ file:Change) {
-        guard let oid = file.status == "D" ? before : after else { return }
+        guard !reading, let oid = file.status == "D" ? before : after else { return }
         sheet = .inspect(file.path,oid)
     }
 }
