@@ -37,7 +37,7 @@ Local and remote branches use collapsible folders. For example, `feature/editor/
 
 ## Trace and edit history
 
-Click a file and switch between **Unified** and **Side by side**. Choose **Blame & History** to find who last changed a line at the selected revision. Click an ID to open that commit, including commits outside the loaded graph. File history follows renames for up to 300 commits. For a deletion the viewer uses the earlier revision.
+Click a file and switch between **Unified** and **Side by side**. Unified patches show old and new line numbers. Recent file lists and patches are cached in memory. Use **⌘R** to clear the review cache and reread the repository. Choose **Blame & History** to find who last changed a line at the selected revision. Click an ID to open that commit, including commits outside the loaded graph. File history follows renames for up to 300 commits. For a deletion the viewer uses the earlier revision.
 
 ![Line attribution in a synthetic Swift project](brand/marketing/screenshots/blame.png)
 
@@ -62,7 +62,7 @@ For a paused operation, choose **Repository → Resolve & Continue**. Compare bo
 | Find commits | ⌘F | Search loaded commits by subject, author or commit ID |
 | Review then commit | ⌘↩ | In the Changes panel, show the staged patch, then press again to commit it |
 
-Select a file to inspect it. Stage or unstage the file, choose a hunk or click the plus or minus beside a changed line. Replacements have a removal and an addition. Check both. **Review Staged** shows what goes into the next commit. Type a message and choose **Commit Staged**. The clock menu beside the draft lets you reuse recent messages or amend the last non-merge commit. Amend changes the commit ID and keeps a local recovery ref. Avoid rewriting published commits. A failed hook leaves your draft in the current session. Reload the panel after editing files or changing the index elsewhere. Pause other writers while staging and committing.
+Select a file to inspect it. Stage or unstage the file, choose a hunk or click the plus or minus beside a changed line. Replacements have a removal and an addition. Check both. **Review Staged** shows what goes into the next commit. Even if a patch is visible on open or reload, press **⌘Return** once to review and again to commit. Type a message and choose **Commit Staged**. The clock menu beside the draft lets you reuse recent messages or amend the last non-merge commit. Amend changes the commit ID and keeps a local recovery ref. Avoid rewriting published commits. A failed hook leaves your draft in the current session. Reload the panel after editing files or changing the index elsewhere. Pause other writers while staging and committing.
 
 ![Staged patch, unstaged file and commit message in the Changes panel](brand/marketing/screenshots/changes.png)
 

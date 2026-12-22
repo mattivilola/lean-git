@@ -1,12 +1,10 @@
-Lean Git 0.4.0 adds local history editing and conflict resolution for Apple silicon Macs running macOS 26 or later.
+Lean Git 0.4.1 makes it easier to review changes across a busy history and stage your own work.
 
-- Preview a local merge or rebase. Reorder up to 200 non-merge commits and fold fixes into earlier work.
-- Compare both sides and the common base of a text conflict. Edit and stage the result, then continue or abort a recognized Lean Git operation, even after reopening.
-- Inspect blame and follow a file across renames. Jump from a line to the commit that changed it.
-- Read committed patches side by side, stage or unstage individual text lines, reuse recent messages and amend an unpublished commit.
-- Cherry-pick or revert an ordinary commit. Lean Git preserves the original tip locally before changing history.
-- Start reading the active checkout while the window opens, reuse unchanged history and pause repository watching when hidden.
+- Press ⌘F to search loaded commits by subject, author or ID. Press Return to choose a repository or branch in a picker.
+- Read old and new line numbers in unified patches. Lean Git remembers recent file lists and patches and prepares neighboring items while you review. The inspector clears the previous file list after a new commit.
+- Press ⌘Return to review staged changes and press it again to commit. Reopening or reloading Changes requires a fresh review before the shortcut can commit.
+- Stage a file, hunk or line with fewer Git processes. Lean Git checks the reviewed index and refuses a stale review or a new conflict.
+- Browse history by commit date with loaded children above their parents. Search and branch filtering run off the main thread.
+- Limit cached previews by entry count and estimated memory, including the space used by line numbers.
 
-Open trusted checkouts and pause concurrent writers. Local history actions never push. A conflicting Merge & Push preview stops before changing either branch. Open the destination, merge locally and review the push separately. Keep Git available for complex histories, binary conflicts and externally started operations.
-
-[Guide](https://leangit.com/guide/) · [Recovery](https://github.com/mattivilola/lean-git/blob/v0.4.0/docs/recovery.md)
+Requires an Apple silicon Mac, macOS 26 or later and Git. [Guide](https://leangit.com/guide/) · [Recovery](https://github.com/mattivilola/lean-git/blob/v0.4.1/docs/recovery.md)
