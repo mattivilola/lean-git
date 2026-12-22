@@ -2,6 +2,21 @@
 
 Apple silicon, macOS 27.2.1, Swift 6.4 and Rust 1.98.1. Local development machine under variable load. These are engineering checks. Do not publish them as comparisons with other apps.
 
+## 0.5.0 · seven synthetic repositories
+
+One optimized development run of `make capture` with 335 sample commits in each repository, updates off and the status bar on. Timing starts at workspace initialization and excludes process startup. A warm switch ends when the correct cached table appears, before background revalidation. Memory and CPU describe the app process only, excluding Git subprocesses. CPU is a percentage of one core. Load varies and a short quiet interval cannot predict battery life.
+
+```text
+Workspace init to first files (100ms sampling): 1377.8 ms
+Single loaded repo after captures: 68.7 MB
+Table scroll and display calls: n=75 median 1.47 p95 1.87 max 2.99 ms
+Warm switches to correct populated table: n=30 median 56.04 p95 64.14 max 72.07 ms
+Seven tabs after switches: 71.9 MB
+30 second foreground quiet sample (app only): 0.072%
+```
+
+The previous 0.4.1 sample recorded a 65.27 ms median and 101.21 ms p95 switch, 73.5 MB after switching and 1159.0 ms to the first files. The 0.5.0 switch sample was faster and the launch sample was slower. These single runs cannot establish a change in startup performance. The process-budget test verifies a more direct improvement. Each tab overview now uses one Git process, down from two.
+
 ## 0.4.0 · seven synthetic repositories
 
 Run `make capture` on macOS. This is one optimized development run on Apple silicon using the same 335-commit sample history in seven local repositories. Updates are off. The resource meter remains on during capture. These are app-process measurements. Git subprocesses are excluded from CPU and physical footprint.

@@ -29,7 +29,7 @@ Local and remote branches use collapsible folders. For example, `feature/editor/
 ## Review and merge
 
 1. Open one or more local repositories with **⌘O**. Switch tabs with **⌘1–9** or **⌘P**. Click a branch to reveal its latest commit without switching branches.
-2. Select a source and destination and choose **Compare**. The inspector shows the branch diff since its merge base. Open a file to see the patch. Press Escape to return.
+2. Click the **eye** beside another local or remote-tracking branch. Review its committed work against your current branch without switching or fetching. To remember another destination for this source, choose it and click **Compare**. The center lists up to 300 incoming commits, with the full count. The inspector shows the combined changes since the common ancestor. Select a commit to inspect it, choose **All files** to return or **Done** to leave the review. Refresh if a tip moves.
 3. Drag a local branch onto another in the sidebar or graph, or choose **Merge & Push…**. Check the named remote, exact commits and resulting files. The preview fetches the destination. Dropping alone never publishes anything.
 4. Confirm **Merge & Push**. For example, dragging `staging` onto `master` creates a two-parent merge commit even when a fast-forward is possible. Only the resulting master commit is pushed. Staging and its local edits stay in place.
 
@@ -45,7 +45,7 @@ Right-click another branch to merge it locally into your current branch or rebas
 
 ![Ordering three commits before a local rebase](brand/marketing/screenshots/rebase.png)
 
-For a paused operation, choose **Repository → Resolve & Continue**. Compare both sides and the common base, edit the result and save each resolved file to the index. During a rebase, the left side is the new base plus work already replayed. The right side is the commit being replayed. Review the index before continuing. Abort can discard manual edits. Read the [recovery guide](docs/recovery.md) first.
+For a paused operation, choose **Repository → Resolve & Continue**. Use the arrows to move between conflict blocks. Choose **Use current**, **Use incoming** or **Use both** (left then right). **Undo** reverses an edit before staging. Check the editable result, then choose **Save & Stage File**. **Whole file** lets you replace the entire result, including automatically merged changes. During a rebase, the left side is the new base plus work already replayed. The right side is the commit being replayed. Review the index before continuing. Abort can discard manual edits. Read the [recovery guide](docs/recovery.md) first.
 
 ![Comparing versions during an externally started merge](brand/marketing/screenshots/resolution.png)
 

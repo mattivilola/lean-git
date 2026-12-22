@@ -1,10 +1,8 @@
-Lean Git 0.4.1 makes it easier to review changes across a busy history and stage your own work.
+Lean Git 0.5.0 lets you review an agent’s work without switching branches.
 
-- Press ⌘F to search loaded commits by subject, author or ID. Press Return to choose a repository or branch in a picker.
-- Read old and new line numbers in unified patches. Lean Git remembers recent file lists and patches and prepares neighboring items while you review. The inspector clears the previous file list after a new commit.
-- Press ⌘Return to review staged changes and press it again to commit. Reopening or reloading Changes requires a fresh review before the shortcut can commit.
-- Stage a file, hunk or line with fewer Git processes. Lean Git checks the reviewed index and refuses a stale review or a new conflict.
-- Browse history by commit date with loaded children above their parents. Search and branch filtering run off the main thread.
-- Limit cached previews by entry count and estimated memory, including the space used by line numbers.
+- Click the eye beside another branch to see its incoming commits and combined changes. Select a commit to inspect it, then choose All files to return. Compare remembers your chosen destination for that source. Review never merges or pushes.
+- Resolve a text conflict one block at a time. Choose either side or both, undo a choice and edit the result before Save & Stage File. A rebase labels the new base and the commit being replayed.
+- Work in a resizable Changes view that updates as files change. Stage or unstage a selection, a whole list, a file, a hunk or individual lines. Lean Git requires another review if the staged content changes.
+- See uncommitted files, conflicts and ahead/behind counts on tabs. Each tab overview now takes one Git process. Unchanged repositories can reuse their existing graph.
 
-Requires an Apple silicon Mac, macOS 26 or later and Git. [Guide](https://leangit.com/guide/) · [Recovery](https://github.com/mattivilola/lean-git/blob/v0.4.1/docs/recovery.md)
+Requires an Apple silicon Mac, macOS 26 or later and Git. [Guide](https://leangit.com/guide/) · [Recovery](https://github.com/mattivilola/lean-git/blob/v0.5.0/docs/recovery.md)
