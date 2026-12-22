@@ -73,6 +73,21 @@ extension Repository {
         return digest.finalize().map { String(format:"%02x",$0) }.joined()
     }
 
+    public func stash(_ copy:WorkingCopy) throws -> String {
+        try withReadyCheckout(copy.branch) { store in
+            let now = try workingCopy()
+            try requireState(now.edits == copy.edits && now.index == copy.index && !now.conflicts,"Changes moved. Reload before stashing.")
+            let saved = try savedBranches()
+            try requireState(!saved.contains { $0.branch.name == copy.branch.name },"This branch already has a save. Check Recovery.")
+            let stamp = try fingerprint()
+            try requireState(!stamp.isEmpty,"No changes to save.")
+            let plan = SwitchPlan(from:copy.branch,to:copy.branch,dirty:true,restore:nil,fingerprint:stamp)
+            _ = try saveEdits(plan,store:store)
+            try requireState(try statusBytes().isEmpty,"Further edits found. Inspect Recovery before restoring.")
+            return "Saved work on "+copy.branch.short+" · Restore it in Recovery"
+        }
+    }
+
     public func prepareSwitch(to target:Reference) throws -> SwitchPlan {
         try ensureReady()
         let from = try headRef()
@@ -80,7 +95,11 @@ extension Repository {
         try validate([from,target])
         try ensureFree(target)
         let saved = try savedBranches()
-        try requireState(!saved.contains { $0.branch.name == from.name },"This branch already has a pending save. Review recovery before leaving.")
+        let stamp = try fingerprint()
+        if let prior = saved.first(where:{ $0.branch.name == from.name }) {
+            try requireState(stamp.isEmpty && prior.phase == "saved" && prior.branch == from,
+                             "This branch already has a pending save. Review recovery before leaving.")
+        }
         let restore = saved.first { $0.branch.name == target.name }
         if let restore {
             try requireState(restore.phase == "saved" && restore.branch == target,
@@ -88,7 +107,6 @@ extension Repository {
             try requireState(try branchIdentity(target) == restore.incarnation,
                              "Branch identity changed. The original save is preserved for recovery.")
         }
-        let stamp = try fingerprint()
         if !stamp.isEmpty { _ = try branchIdentity(from) }
         return SwitchPlan(from:from,to:target,dirty:!stamp.isEmpty,restore:restore,fingerprint:stamp)
     }

@@ -210,7 +210,12 @@ extension Fixture {
     try f.git("switch","agent/ui")
     try f.write("source changed","a.txt")
     try f.git("commit","-am","Source edit")
-    #expect(throws: GitFailure.self) { try f.plan() }
+    do {
+        _ = try f.plan()
+        Issue.record("Conflicted merge was accepted")
+    } catch let failure as GitFailure {
+        #expect(failure.message.contains("a.txt"))
+    }
     #expect(try f.tip("master") == destination)
     #expect(try f.repo.pendingIntegration() == nil)
 }

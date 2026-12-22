@@ -64,3 +64,98 @@ import Testing
     #expect(try repo.workingCopy().stagedPatch.isEmpty)
     #expect(try Data(contentsOf:f.path.appending(path:"a.txt")) == Data(modified.utf8))
 }
+
+@Test func publishAndPull() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.setupRemote()
+    let repo = f.repo
+    let original = try repo.headRef()
+    let created = try repo.createBranch("review/test",from:original)
+    #expect(try repo.headRef() == original)
+    #expect(created.oid == original.oid)
+    let plan = try repo.prepareSync(original)
+    #expect(plan.remoteOID == nil)
+    _ = try repo.sync(plan)
+    #expect(try f.tip("origin/agent/ui") == original.oid)
+    #expect(try f.tip("@{upstream}") == original.oid)
+    try f.write("second","a.txt")
+    try f.git("commit","-am","second")
+    let next = try repo.headRef()
+    let push = try repo.prepareSync(next)
+    #expect(push.outgoing == 1)
+    _ = try repo.sync(push)
+    #expect(try f.tip("origin/agent/ui") == next.oid)
+    try f.git("switch","master")
+    let master = try repo.headRef()
+    try f.git("push","origin","agent/ui:master")
+    _ = try repo.fetch(master)
+    let pull = try repo.prepareSync(master)
+    #expect(pull.incoming == 2)
+    try f.write("unsaved","a.txt")
+    #expect(throws:GitFailure.self) { try repo.sync(pull) }
+    try f.write("base","a.txt")
+    _ = try repo.sync(pull)
+    #expect(try f.tip("HEAD") == next.oid)
+}
+
+@Test func stashAndRestore() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.setupRemote()
+    try f.dirty()
+    let before = try f.state()
+    let repo = f.repo
+    _ = try repo.stash(repo.workingCopy())
+    #expect(try repo.workingCopy().edits.isEmpty)
+    _ = try repo.restoreCurrentSave()
+    #expect(try f.state() == before)
+}
+
+@Test func rejectChangedUpstream() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.setupRemote()
+    let repo = f.repo
+    let plan = try repo.prepareSync(repo.headRef())
+    try f.git("push","origin","master:refs/heads/agent/ui")
+    #expect(throws:GitFailure.self) { try repo.sync(plan) }
+    #expect(try f.tip("origin/agent/ui") == f.tip("master"))
+}
+
+@Test func conflictAndDivergenceDoNotWrite() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.setupRemote()
+    let repo = f.repo
+    try f.git("switch","master")
+    try f.write("local","a.txt")
+    try f.git("commit","-am","local")
+    let owner = try repo.headRef()
+    try f.git("push","origin","agent/ui:master")
+    let plan = try repo.prepareSync(owner)
+    #expect(plan.incoming == 1 && plan.outgoing == 1)
+    #expect(throws:GitFailure.self) { try repo.sync(plan) }
+    #expect(try repo.headRef() == owner)
+    #expect(throws:GitFailure.self) { try f.git("merge","--no-edit","agent/ui") }
+    let copy = try repo.workingCopy()
+    #expect(copy.conflicts)
+    #expect(throws:GitFailure.self) { try repo.commit(copy,message:"do not commit") }
+    #expect(throws:GitFailure.self) { try repo.stash(copy) }
+    #expect(try repo.headRef() == owner)
+}
+
+@Test func rejectedHookKeepsIndex() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.setupRemote()
+    try f.dirty()
+    let repo = f.repo
+    let snapshot = try repo.workingCopy()
+    let hook = f.path.appending(path:".git/hooks/pre-commit")
+    try f.write("#!/bin/sh\nexit 1\n",".git/hooks/pre-commit")
+    try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:hook.path)
+    #expect(throws:GitFailure.self) { try repo.commit(snapshot,message:"will fail") }
+    #expect(try repo.headRef() == snapshot.branch)
+    #expect(try repo.workingCopy().stagedPatch == snapshot.stagedPatch)
+}

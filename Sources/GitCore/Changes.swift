@@ -83,7 +83,7 @@ extension Repository {
         if edit.status == "M", !diff.contains("old mode "), !diff.contains("Subproject commit "),
            Data(diff.utf8) == bytes, !diff.contains("Binary files ") {
             let parts = diff.components(separatedBy:"\n@@ ")
-            if parts.count > 1 {
+            if parts.count > 1 && parts.count <= 501 {
                 pieces = parts.dropFirst().map { Data((parts[0] + "\n@@ " + $0 + ($0.hasSuffix("\n") ? "" : "\n")).utf8) }
             }
         }
@@ -102,6 +102,11 @@ extension Repository {
 
     private func validateCopy(_ copy:WorkingCopy) throws {
         let now = try workingCopy()
+        for entry in now.index.split(separator:0) where entry.starts(with:"160000 ".utf8) {
+            guard let separator = entry.firstIndex(of:9) else { throw GitFailure("Cannot check submodule.") }
+            let name = entry[entry.index(after:separator)...]
+            try requireState(!now.edits.contains { name.elementsEqual($0.path.utf8) },"Review submodule updates in Git before continuing.")
+        }
         try requireState(!now.conflicts && now.branch == copy.branch && now.index == copy.index && now.patch == copy.patch,
                          "Index changed or conflicts exist. Reload and inspect changes.")
     }
@@ -123,7 +128,8 @@ extension Repository {
             } else if edit.staged {
                 try action(["--literal-pathspecs","restore","--staged","--source="+copy.branch.oid,"--",edit.path])
             } else {
-                try action(["--literal-pathspecs","add","--",edit.path])
+                let flags = edit.status == "New" ? [] : ["--update"]
+                try action(["--literal-pathspecs","add"] + flags + ["--",edit.path])
             }
             try verifyOwner(copy.branch)
         }

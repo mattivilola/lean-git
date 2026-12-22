@@ -20,7 +20,7 @@ public struct Integration: Codable, Sendable {
 }
 
 extension Repository {
-    private func upstream(_ target:Reference) throws -> (String,String) {
+    func upstream(_ target:Reference) throws -> (String,String) {
         let config = try text(["for-each-ref","--format=%(upstream:remotename)%00%(upstream:remoteref)",target.name])
             .components(separatedBy:"\0")
         try requireState(config.count == 2 && config[1] == target.name && !config[0].isEmpty &&
@@ -65,13 +65,16 @@ extension Repository {
             try requireState(comparison.count > 0,"Already integrated. Nothing to push.")
             let (remote,route) = try upstream(target)
             try action(["fetch","--no-tags","--no-write-fetch-head","--no-recurse-submodules","--no-prune","--refmap=","--",remote,target.name])
-            let tree: String
-            do {
-                tree = try action(["merge-tree","--write-tree",target.oid,source.oid])
-                try requireState(tree.count == source.oid.count && tree.allSatisfy(\.isHexDigit),"No clean merge result.")
-            } catch {
-                throw GitFailure("No clean merge preview. Resolve conflicts or missing history first. No branch was changed.")
+            let output = try run(["merge-tree","--write-tree","--name-only","--no-messages","-z",target.oid,source.oid],
+                                 acceptDiff:true,interactive:true)
+            let fields = output.split(separator:0)
+            guard fields.count == 1, let first = fields.first else {
+                let paths = fields.dropFirst().prefix(6).map { String(decoding:$0,as:UTF8.self) }
+                let detail = paths.isEmpty ? "Check missing history." : "Conflicts in "+paths.joined(separator:", ")+(fields.count > 7 ? " and more." : ".")
+                throw GitFailure("No clean merge. "+detail+" Resolve these in a separate checkout. Neither branch was changed.")
             }
+            let tree = String(decoding:first,as:UTF8.self)
+            try requireState(tree.count == source.oid.count && tree.allSatisfy(\.isHexDigit),"No clean merge result.")
             let plan = MergePlan(source:source,target:target,checkout:current,remote:remote,route:route,
                                  incoming:comparison.count,files:try changes(from:target.oid,to:tree),tree:tree)
             try requireState(try remoteTip(plan) == target.oid,

@@ -45,6 +45,28 @@ import ScreenCaptureKit
         }
     }
 
+    if ProcessInfo.processInfo.environment["LEANGIT_PANEL_DEMO"] == "1" {
+        session.closePatch()
+        session.sheet = .changes
+        try? await Task.sleep(for:.seconds(2))
+        if let sheet = window.attachedSheet {
+            do {
+                let content = try await SCShareableContent.currentProcess
+                if let own = content.windows.first(where: { $0.windowID == CGWindowID(sheet.windowNumber) }) {
+                    let config = SCStreamConfiguration()
+                    config.width = Int(sheet.frame.width)*2
+                    config.height = Int(sheet.frame.height)*2
+                    config.showsCursor = false
+                    config.ignoreShadowsSingleWindow = true
+                    let image = try await SCScreenshotManager.captureImage(
+                        contentFilter:SCContentFilter(desktopIndependentWindow:own),configuration:config)
+                    try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])?.write(to:folder.appendingPathComponent("changes.png"))
+                }
+            } catch { try? Data("Panel capture failed".utf8).write(to:folder.appendingPathComponent("failure.txt")) }
+        }
+        session.sheet = nil
+        return
+    }
     let metrics = await measure(work, window:window, launch:launch)
     try? Data(metrics.utf8).write(to:folder.appendingPathComponent("measurements.txt"))
 }
@@ -160,10 +182,11 @@ import ScreenCaptureKit
         for phase in ["active","hidden"] {
             if phase == "hidden" { NSApp.hide(nil) }
             try? await Task.sleep(for:.seconds(2))
-            let start = elapsed(), cpu = clock()
-            try? await Task.sleep(for:.seconds(seconds))
+            let start = elapsed(), cpu = clock(), refreshes = session.refreshes
+            try? await Task.sleep(for:.seconds(phase == "hidden" ? seconds : min(seconds,30)))
             timing[phase+"_cpu"] = Double(clock()-cpu)/Double(CLOCKS_PER_SEC)*100000/Double(elapsed()-start)
             timing[phase+"_MB"] = mb()
+            timing[phase+"_refreshes"] = Double(session.refreshes-refreshes)
         }
     }
     try? JSONSerialization.data(withJSONObject:timing,options:.sortedKeys).write(to:URL(filePath:output),options:.withoutOverwriting)

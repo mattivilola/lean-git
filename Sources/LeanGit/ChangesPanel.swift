@@ -1,0 +1,183 @@
+import SwiftUI
+import GitCore
+
+struct ChangesPanel: View {
+    @Bindable var tab: Session
+    @State private var copy: WorkingCopy?
+    @State private var selected: EditPreview?
+    @State private var hunk = 0
+    @State private var failure: String?
+    @State private var reviewing = false
+    @State private var showStash = false
+    @State private var loading = false
+    private var blocked: Bool { loading || tab.busy != nil }
+    private var patch: String {
+        if reviewing { return copy?.stagedPatch ?? "" }
+        return selected?.diff ?? ""
+    }
+
+    var body: some View {
+        VStack(spacing:0) {
+            HStack(spacing:10) {
+                LeanMark(size:30)
+                VStack(alignment:.leading) {
+                    Text("Changes").font(.title2.bold())
+                    Text(tab.repo.name+"  /  "+(copy?.branch.short ?? "…")).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if blocked { ProgressView().controlSize(.small) }
+                Button("Reload",systemImage:"arrow.clockwise") { reload() }.disabled(blocked)
+                Button("Done") { tab.sheet = nil }.disabled(blocked).keyboardShortcut(.cancelAction)
+            }.padding()
+            Divider()
+            if let failure {
+                Text(failure).foregroundStyle(.orange).frame(maxWidth:.infinity,alignment:.leading).padding(10)
+            }
+            if let copy, copy.conflicts {
+                Text("Resolve the listed conflicts in your editor and finish the operation in Git. Reload to continue.")
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(10).background(.orange.opacity(0.15))
+            }
+            HStack(spacing:0) {
+                VStack(spacing:0) {
+                    List {
+                        if let copy {
+                            group(copy,false)
+                            group(copy,true)
+                        }
+                    }.listStyle(.sidebar)
+                    Divider()
+                    Button("Stash changes…",systemImage:"tray.and.arrow.down") { showStash = true }
+                        .disabled(blocked || copy?.edits.isEmpty != false || copy?.conflicts == true)
+                        .padding(10)
+                        .confirmationDialog("Save staged, unstaged and untracked work on this branch and clear the checkout?",isPresented:$showStash) {
+                            Button("Save in Recovery") {
+                                guard let copy else { return }
+                                tab.write("Saving work…") { try $0.stash(copy) }
+                            }
+                        }
+                }.frame(width:260)
+                Divider()
+                VStack(spacing:0) {
+                    HStack {
+                        Text(reviewing ? "Staged changes" : selected?.edit.path ?? "Select a file")
+                            .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        if let selected, !reviewing, let copy, !copy.conflicts {
+                            Button(selected.edit.staged ? "Unstage File" : "Stage File") { stage(copy,selected,nil) }
+                                .buttonStyle(.borderedProminent).disabled(blocked || selected.diff.isEmpty)
+                        }
+                    }.padding(12)
+                    Divider()
+                    if patch.isEmpty {
+                        ContentUnavailableView(copy?.edits.isEmpty == true ? "Working tree clean" : "Select a change",
+                                               systemImage:"doc.text.magnifyingglass")
+                    } else {
+                        PatchText(patch:patch).id(reviewing ? "index" : selected?.edit.id.base64EncodedString() ?? "")
+                    }
+                    if let selected, !reviewing, let copy, !copy.conflicts {
+                        Divider()
+                        if !selected.hunks.isEmpty {
+                            HStack {
+                                Picker("Hunk",selection:$hunk) {
+                                    ForEach(Array(selected.hunks.enumerated()),id:\.offset) { i,title in
+                                        Text("\(i+1)  "+title).tag(i)
+                                    }
+                                }.lineLimit(1)
+                                Button(selected.edit.staged ? "Unstage Hunk" : "Stage Hunk") { stage(copy,selected,hunk) }
+                            }.padding(10).disabled(blocked)
+                        } else {
+                            Text("Partial staging supports ordinary text edits with up to 500 hunks.")
+                                .font(.caption).foregroundStyle(.secondary).padding(9)
+                        }
+                    }
+                }
+            }
+            Divider()
+            HStack(spacing:14) {
+                TextField("Commit message",text:$tab.draft,axis:.vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(2...5).disabled(blocked)
+                Button("Review Staged") { reviewing = true }.disabled(blocked || copy?.stagedPatch.isEmpty != false)
+                Button("Commit Staged") {
+                    guard let copy else { return }
+                    let message = tab.draft
+                    run { try $0.commit(copy,message:message) } done: { id in
+                        tab.notice = "Committed "+String(id.prefix(9))
+                        tab.draft = ""
+                        tab.sheet = nil
+                        tab.afterWrite = true
+                        tab.refresh()
+                    }
+                }.buttonStyle(.borderedProminent)
+                    .disabled(blocked || !reviewing || copy?.conflicts != false ||
+                              copy?.stagedPatch.isEmpty != false || tab.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }.padding()
+        }.frame(width:915,height:570).interactiveDismissDisabled(blocked).onAppear { reload() }
+    }
+
+    func group(_ copy:WorkingCopy,_ staged:Bool) -> some View {
+        let edits = copy.edits.filter { $0.staged == staged }
+        return Section((staged ? "Staged" : "Changes")+" · \(edits.count)") {
+            ForEach(edits) { edit in
+                Button {
+                    run { try $0.preview(edit,in:copy) } done: { result in
+                        reviewing = false
+                        selected = result
+                        hunk = 0
+                    }
+                } label: {
+                    HStack {
+                        Text(edit.status).font(.caption.bold()).foregroundStyle(staged ? Color.green : Color.secondary)
+                        Text(edit.path).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                    }.padding(.vertical,4).contentShape(Rectangle())
+                }.help(edit.path).buttonStyle(.plain).disabled(blocked)
+                    .listRowBackground(!reviewing && selected?.edit == edit ? LeanBrand.accent.opacity(0.15) : Color.clear)
+            }
+        }
+    }
+
+    func run<T:Sendable>(_ body:@escaping @Sendable (Repository) throws -> T, done:@escaping @MainActor (T)->Void) {
+        guard !blocked else { return }
+        loading = true
+        tab.busy = "Reading changes…"
+        failure = nil
+        Task { @MainActor in
+            defer { loading = false; tab.busy = nil }
+            do { done(try await Task.detached(priority:.userInitiated) { [repo=tab.repo] in try body(repo) }.value) }
+            catch { failure = error.localizedDescription; reviewing = false; selected = nil }
+        }
+    }
+
+    func reload() {
+        run { try $0.workingCopy() } done: { result in
+            copy = result
+            selected = nil
+            reviewing = !result.stagedPatch.isEmpty && !result.conflicts
+        }
+    }
+    func stage(_ copy:WorkingCopy,_ preview:EditPreview,_ hunk:Int?) {
+        run { repo in
+            try repo.changeIndex(copy,preview:preview,hunk:hunk)
+            return try repo.workingCopy()
+        } done: { self.copy = $0; selected = nil; reviewing = false }
+    }
+}
+
+private struct PatchText: View {
+    let patch: String
+    var body: some View {
+        let lines = patch.split(separator:"\n",omittingEmptySubsequences:false)
+        ScrollView([.vertical,.horizontal]) {
+            LazyVStack(alignment:.leading,spacing:0) {
+                ForEach(lines.indices,id:\.self) { i in
+                    let line = lines[i]
+                    Text(verbatim:String(line)).font(.system(size:12,design:.monospaced))
+                        .fixedSize().textSelection(.enabled).padding(.horizontal,10).frame(height:19)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .background(line.hasPrefix("+") ? Color.green.opacity(0.13) : line.hasPrefix("-") ?
+                                    Color.red.opacity(0.13) : line.hasPrefix("@@") ? LeanBrand.accent.opacity(0.12) : .clear)
+                }
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+    }
+}

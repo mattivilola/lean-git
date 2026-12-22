@@ -62,7 +62,11 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     var error: String?
     var filter = ""
     var expanded: Set<String> = []
-    var draft = ""
+    private var drafts = [String:String]()
+    var draft:String {
+        get { drafts[snapshot?.current.branch ?? ""] ?? "" }
+        set { drafts[snapshot?.current.branch ?? ""] = newValue }
+    }
     private var debounce: Task<Void,Never>?
     private var watched = [String]()
     func toggleFolder(_ key:String) {
@@ -89,6 +93,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     @ObservationIgnored private var patchJob: Task<Void,Never>?
     private var refreshAgain = false
     private var active = false
+    @ObservationIgnored var refreshes = 0
     init(path: String) {
         repo = Repository(path)
         expanded = Set(UserDefaults.standard.stringArray(forKey:"folders."+repo.path) ?? [])
@@ -118,6 +123,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
         guard active else { return }
         if loading { refreshAgain = true; return }
         loading = true
+        refreshes += 1
         let count = limit
         refreshJob = Task { [weak self, repo] in
             do {
@@ -139,6 +145,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
                 if integration != nil || pending != nil { integration = pending }
                 if !saves.isEmpty || !branchSaves.isEmpty { saves = branchSaves }
                 if snapshot?.current.branch != result.current.branch {
+                    if snapshot != nil && source == snapshot?.current.branch { source = result.current.branch ?? "" }
                     revealCurrentFolder(result.current.branch)
                 }
                 if afterWrite {

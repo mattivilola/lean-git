@@ -119,6 +119,8 @@ struct StatusBar: View {
         .onAppear { checkVisibility() }
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didChangeOcclusionStateNotification)) { _ in checkVisibility() }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)) { _ in checkVisibility() }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)) { _ in visible = false }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didUnhideNotification)) { _ in checkVisibility() }
         .task(id:key) {
             times = nil
             guard key.visible, let head = key.head else { return }

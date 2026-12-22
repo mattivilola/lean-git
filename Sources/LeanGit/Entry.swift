@@ -14,7 +14,13 @@ import GitCore
                 .preferredColorScheme(work.captureScheme)
                 .tint(LeanBrand.accent)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    if work.active?.snapshot != nil { work.active?.refresh() }
+                    if work.active?.snapshot != nil && work.active?.loading == false { work.active?.refresh() }
+                }
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)) { _ in
+                    work.active?.deactivate()
+                }
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didUnhideNotification)) { _ in
+                    work.active?.activate()
                 }
                 .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
                     work.active?.refresh()
@@ -41,6 +47,21 @@ import GitCore
                 Button("Switch Repository…") { work.picker = true }.keyboardShortcut("p")
                 Button("Close Repository") { if let tab = work.active { work.close(tab) } }
                     .keyboardShortcut("w",modifiers:[.command,.shift])
+            }
+            CommandMenu("Repository") {
+                Button("Changes and Commit…") { work.active?.sheet = .changes }
+                    .keyboardShortcut("g",modifiers:[.command,.shift])
+                    .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
+                Button("New Branch…") { if let b = work.active?.currentBranch { work.active?.sheet = .create(b) } }
+                    .keyboardShortcut("b",modifiers:[.command,.shift])
+                    .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
+                Divider()
+                Button("Fetch") { work.active?.fetchCurrent() }
+                    .keyboardShortcut("f",modifiers:[.command,.shift])
+                    .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
+                Button("Pull or Push…") { work.active?.reviewSync() }
+                    .keyboardShortcut("s",modifiers:[.command,.shift])
+                    .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
             }
             CommandMenu("Review") {
                 Toggle("Show Status Bar", isOn:$showStatusBar)
@@ -111,6 +132,14 @@ struct WorkspaceView: View {
                 }
             }
             ToolbarItemGroup {
+                if let tab = work.active, let branch = tab.currentBranch {
+                    Group {
+                        Button("Changes",systemImage:"square.and.pencil") { tab.sheet = .changes }.help("Changes and commit ⇧⌘G")
+                        Button("Branch",systemImage:"arrow.triangle.branch") { tab.sheet = .create(branch) }.help("New branch ⇧⌘B")
+                        Button("Fetch",systemImage:"arrow.down.circle") { tab.fetchCurrent() }.help("Fetch ⇧⌘F")
+                        Button("Sync",systemImage:"arrow.up.arrow.down") { tab.reviewSync() }.help("Review pull or push ⇧⌘S")
+                    }.disabled(tab.busy != nil)
+                }
                 if work.active?.loading == true { ProgressView().controlSize(.small) }
                 Button("Refresh",systemImage:"arrow.clockwise") { work.active?.refresh() }
                 Button("Switch repository",systemImage:"magnifyingglass") { work.picker = true }
@@ -193,8 +222,10 @@ struct Sidebar: View {
                 }.listStyle(.sidebar)
             } else { Spacer() }
             Divider()
-            Label("Local workspace",systemImage:"folder").font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth:.infinity,alignment:.leading).padding(13)
+            Button { tab.sheet = .changes } label: {
+                Label("Changes & Commit",systemImage:"square.and.pencil")
+                    .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(12).disabled(tab.busy != nil || tab.currentBranch == nil)
         }.background(.background.secondary)
     }
     func title(_ name:String,_ count:Int) -> some View {

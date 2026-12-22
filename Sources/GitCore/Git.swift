@@ -89,6 +89,10 @@ public struct Repository: Hashable, Sendable {
             if interactive { throw GitFailure("Git stopped during " + (arguments.first(where: { !$0.contains("=") && !$0.hasPrefix("-") }) ?? "operation") + ". Check repository permissions, hooks and credentials. Refresh before retrying.") }
             throw GitFailure("Git could not complete \(arguments.first ?? "the request"). Check the checkout, local history and Command Line Tools.")
         }
+        if acceptDiff && child.terminationStatus == 1 && arguments.first == "merge-tree" &&
+            data.split(separator:0).count < 2 {
+            throw GitFailure("Git reported an unresolved merge. Inspect conflicts before proceeding.")
+        }
         return data
     }
 

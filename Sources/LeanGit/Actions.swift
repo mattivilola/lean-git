@@ -3,9 +3,9 @@ import SwiftUI
 import GitCore
 
 enum OperationSheet: Identifiable {
-    case merge(MergePlan), checkout(SwitchPlan), recovery
+    case merge(MergePlan), checkout(SwitchPlan), recovery, changes, create(Reference), sync(SyncPlan)
     var id: String {
-        switch self { case .merge: "merge"; case .checkout: "switch"; case .recovery: "recovery" }
+        switch self { case .merge: "merge"; case .checkout: "switch"; case .recovery: "recovery"; case .changes: "changes"; case .create: "create"; case .sync: "sync" }
     }
 }
 
@@ -54,6 +54,18 @@ extension Session {
         mergePreview(from,to)
         return true
     }
+    var currentBranch: Reference? {
+        guard let current = snapshot?.current else { return nil }
+        return branches.first { $0.name == current.branch && $0.oid == current.oid }
+    }
+    func fetchCurrent() {
+        guard let branch = currentBranch else { return }
+        perform("Fetching…",{ try $0.fetch(branch) }) { self.notice = $0 }
+    }
+    func reviewSync() {
+        guard let branch = currentBranch else { return }
+        perform("Checking upstream…",{ try $0.prepareSync(branch) }) { self.sheet = .sync($0) }
+    }
     func requestSwitch(_ ref:Reference) {
         perform("Checking local work…",{ try $0.prepareSwitch(to:ref) }) { [self] in sheet = .checkout($0) }
     }
@@ -63,7 +75,13 @@ struct ActionSheet: View {
     @Bindable var tab:Session
     let purpose:OperationSheet
     @State private var carry = false
+    @State private var branchName = ""
     var body: some View {
+        if case .changes = purpose {
+            ChangesPanel(tab:tab)
+        } else { standard }
+    }
+    var standard:some View {
         VStack(alignment:.leading,spacing:15) {
             HStack {
                 LeanMark(size:38)
@@ -77,8 +95,66 @@ struct ActionSheet: View {
             case .merge(let plan): merge(plan)
             case .checkout(let plan): checkout(plan)
             case .recovery: recovery
+            case .changes: EmptyView()
+            case .create(let branch):
+                Text("Create a branch from "+branch.short).font(.title2.bold())
+                TextField("feature/branch-name",text:$branchName).textFieldStyle(.roundedBorder)
+                Text("The new branch starts at "+String(branch.oid.prefix(9))+". Use the switch arrow to move to it. Your edits stay here.")
+                HStack {
+                    cancel
+                    Spacer()
+                    Button("Create Branch") {
+                        let name = branchName
+                        tab.sheet = nil
+                        tab.perform("Creating branch…",{ try $0.createBranch(name,from:branch) }) { ref in
+                            tab.revealCurrentFolder(ref.name)
+                            tab.filter = ""
+                            tab.notice = "Created "+ref.short
+                        }
+                    }.buttonStyle(.borderedProminent).disabled(branchName.isEmpty)
+                }
+            case .sync(let plan): synchronize(plan)
             }
         }.padding(24).frame(width:530)
+    }
+    @ViewBuilder func synchronize(_ plan:SyncPlan) -> some View {
+        let diverged = plan.incoming > 0 && plan.outgoing > 0
+        let publish = plan.remoteOID == nil || plan.outgoing > 0
+        let ready = publish || plan.incoming > 0 || plan.firstPush
+        Text(plan.branch.short+"  ↔  "+plan.destination).font(.title2.bold())
+        Text("Local "+String(plan.branch.oid.prefix(12))+"   Remote "+(plan.remoteOID.map { String($0.prefix(12)) } ?? "New branch"))
+            .font(.body.monospaced())
+        Text("\(plan.incoming) incoming · \(plan.outgoing) outgoing").font(.headline)
+        if diverged {
+            Text("Branches diverged. Compare them and reconcile the histories before syncing.").foregroundStyle(.orange)
+        } else if plan.remoteOID == nil {
+            Text("Publish a new branch and set its upstream. Outgoing commits exclude locally known history on this remote.")
+        } else if plan.incoming > 0 {
+            Text("Fast-forward only. Save local edits first.")
+        } else if !ready { Text("Up to date") }
+        else if plan.firstPush { Text("Set this branch as your upstream.") }
+        if !plan.subjects.isEmpty {
+            Text(plan.incoming > 0 ? "Incoming commits · up to 50" : "Outgoing commits · up to 50").foregroundStyle(.secondary)
+            List(Array(plan.subjects.enumerated()),id:\.offset) { _, subject in
+                Text(subject).lineLimit(2).textSelection(.enabled)
+            }.frame(height:150)
+        }
+        HStack {
+            cancel
+            Spacer()
+            if diverged {
+                Button("Compare") {
+                    tab.sheet = nil
+                    tab.source = plan.branch.name
+                    tab.destination = "refs/remotes/"+plan.destination
+                    tab.compare()
+                }
+            } else if ready {
+                Button(publish ? "Push" : plan.incoming > 0 ? "Pull Fast-Forward" : "Set Upstream") {
+                    tab.write("Synchronizing…") { try $0.sync(plan) }
+                }.buttonStyle(.borderedProminent)
+            }
+        }
     }
     var cancel: some View {
         Button("Cancel") { tab.sheet = nil }.keyboardShortcut(.cancelAction)
