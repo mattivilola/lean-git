@@ -4,6 +4,7 @@ import Testing
 
 struct Fixture {
     let path: URL
+    var environment = [String:String]()
     var repo: Repository { Repository(path.path) }
     init() throws {
         path = FileManager.default.temporaryDirectory.appendingPathComponent("LeanGit-"+UUID().uuidString)
@@ -19,7 +20,7 @@ struct Fixture {
         let p = Process()
         p.executableURL = URL(filePath: "/usr/bin/git")
         p.arguments = ["-C",path.path,"-c","user.name=Review","-c","user.email=review@example.invalid","-c","core.hooksPath=/dev/null"] + args
-        p.environment = ["HOME":path.path,"GIT_CONFIG_NOSYSTEM":"1","PATH":"/usr/bin:/bin"]
+        p.environment = ["HOME":path.path,"GIT_CONFIG_NOSYSTEM":"1","PATH":"/usr/bin:/bin"].merging(environment) { _, value in value }
         let pipe = Pipe()
         p.standardOutput = pipe
         try p.run()

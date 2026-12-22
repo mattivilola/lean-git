@@ -44,8 +44,7 @@ extension Repository {
     }
 
     private func checkDestination(_ target:Reference, _ current:Reference) throws {
-        try ensureReady()
-        try verifyOwner(current)
+        try ensureReady(current)
         if current == target {
             try requireState(try statusBytes().isEmpty,"Save or commit changes before merging into the current branch.")
         } else {
@@ -57,7 +56,7 @@ extension Repository {
     public func prepareMerge(_ source:Reference, into target:Reference) throws -> MergePlan {
         let store = try OperationStore(self)
         return try store.locked {
-            try requireState(try pendingIntegration() == nil,"Review the pending integration first.")
+            try requireState(try pendingIntegration(store) == nil,"Review the pending integration first.")
             try requireState(source.local && target.local && source.name != target.name,"Choose two distinct local branches.")
             let current = try headRef()
             try checkDestination(target,current)
@@ -95,7 +94,7 @@ extension Repository {
     public func integrate(_ plan:MergePlan) throws -> String {
         let store = try OperationStore(self)
         return try store.locked {
-            try requireState(try pendingIntegration() == nil,"Review the pending integration first.")
+            try requireState(try pendingIntegration(store) == nil,"Review the pending integration first.")
             try requireState(try remoteTip(plan) == plan.target.oid,"Remote changed. Refresh the comparison.")
             try checkDestination(plan.target,plan.checkout)
             try validate([plan.source,plan.target])
@@ -139,7 +138,7 @@ extension Repository {
     public func retryPush() throws -> String {
         let store = try OperationStore(self)
         return try store.locked {
-            guard let item = try pendingIntegration(), item.canRetry else { throw GitFailure("No verified pending push.") }
+            guard let item = try pendingIntegration(store), item.canRetry else { throw GitFailure("No verified pending push.") }
             return try publish(item,store:store)
         }
     }
@@ -192,7 +191,7 @@ extension Repository {
     public func leaveIntegrationForManualRecovery() throws {
         let store = try OperationStore(self)
         try store.locked {
-            guard var item = try pendingIntegration() else { return }
+            guard var item = try pendingIntegration(store) else { return }
             if item.commit == nil { try? cleanIntegration(item,store:store) }
             item.phase = "manual"
             try store.save(item,store.checkout.appending(path:UUID().uuidString+".json"))

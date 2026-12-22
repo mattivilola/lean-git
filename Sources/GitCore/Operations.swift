@@ -5,6 +5,21 @@ func requireState(_ valid: Bool, _ message: String) throws {
     guard valid else { throw GitFailure(message) }
 }
 
+func isObjectID(_ value: String) -> Bool {
+    [40,64].contains(value.utf8.count) && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+}
+
+func requireOwner(_ head: Reference, _ owner: Reference) throws {
+    try requireState(head == owner,"The active checkout changed. Review it again.")
+}
+
+struct Position {
+    // Git directory, common directory and top level.
+    let paths: [String]
+    // Named "HEAD" when detached.
+    let head: Reference
+}
+
 func identity(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
 }
@@ -50,18 +65,28 @@ extension Repository {
         if result.last == "\n" { result.removeLast() }
         return result
     }
-    func headRef() throws -> Reference {
-        let name = try text(["symbolic-ref","--quiet","HEAD"])
-        let oid = try text(["rev-parse","--verify","HEAD"])
-        try requireState(name.hasPrefix("refs/heads/"),"Choose a local branch first.")
-        return Reference(name:name,oid:oid)
+    // One process for the paths and the head that writes check.
+    func position() throws -> Position {
+        let rows = try text(["rev-parse","--path-format=absolute","--absolute-git-dir","--git-common-dir","--show-toplevel",
+                             "HEAD","--symbolic-full-name","HEAD"]).components(separatedBy:"\n")
+        try requireState(rows.count == 5 && rows.prefix(3).allSatisfy { $0.hasPrefix("/") } && isObjectID(rows[3]),
+                         "Unsupported checkout path.")
+        return Position(paths:Array(rows.prefix(3)),head:Reference(name:rows[4],oid:rows[3]))
     }
-    func ensureReady() throws {
-        try requireState(try root() == self,"The checkout path changed.")
-        let dir = try text(["rev-parse","--absolute-git-dir"])
+    func headRef() throws -> Reference {
+        let head = try position().head
+        try requireState(head.local,"Choose a local branch first.")
+        return head
+    }
+    @discardableResult
+    func ensureReady(_ owner:Reference? = nil) throws -> Position {
+        let now = try position()
+        try requireState(Repository(now.paths[2]) == self,"The checkout path changed.")
         for item in ["index.lock","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply","sequencer","BISECT_LOG"] {
-            try requireState(!FileManager.default.fileExists(atPath:dir+"/"+item),"Finish the current Git operation first (\(item)).")
+            try requireState(!FileManager.default.fileExists(atPath:now.paths[0]+"/"+item),"Finish the current Git operation first (\(item)).")
         }
+        if let owner { try requireOwner(now.head,owner) }
+        return now
     }
     func ensureFree(_ ref:Reference) throws {
         if let tree = try worktrees().first(where: { $0.branch == ref.name }) {
@@ -73,6 +98,6 @@ extension Repository {
                 (includeIgnored ? ["--ignored=matching"] : []))
     }
     func verifyOwner(_ current:Reference) throws {
-        try requireState(try headRef() == current,"The active checkout changed. Review it again.")
+        try requireOwner(headRef(),current)
     }
 }

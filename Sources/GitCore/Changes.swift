@@ -7,37 +7,102 @@ public struct Edit: Sendable, Identifiable, Hashable {
     public var id: Data { Data(([staged ? 1 : 0] as [UInt8]) + path.utf8) }
     public static func ==(a: Self, b: Self) -> Bool { a.id == b.id && a.status == b.status }
     public func hash(into hasher: inout Hasher) { hasher.combine(id); hasher.combine(status) }
+}
 
-    static func parse(_ raw:Data) throws -> [Edit] {
-        var edits = [Edit]()
-        for row in raw.split(separator:0) {
-            guard row.count > 3, row.dropFirst(2).first == 32,
-                  let file = String(data:row.dropFirst(3),encoding:.utf8), !file.hasSuffix("/") else {
+private extension [Edit] {
+    var hasConflicts: Bool { contains { $0.status == "Conflict" } }
+}
+
+// An index entry that differs from HEAD, in one form for both status and raw diff output.
+private func indexRecord(_ fields:[Data], _ path:Data) -> Data {
+    Data(fields.joined(separator:[32])) + [0] + path
+}
+
+private func parseRawEntries(_ raw:Data, conflicts:Bool = false) throws -> Set<Data> {
+    let f = raw.split(separator:0)
+    guard f.count.isMultiple(of:2) else { throw GitFailure("Incomplete file list.") }
+    var entries = Set<Data>()
+    for i in stride(from:0,to:f.count,by:2) {
+        let meta = f[i].split(separator:32)
+        guard meta.count == 5, meta[0].first == UInt8(ascii:":") else { throw GitFailure("Unsupported change. Inspect it in Git.") }
+        // Status lists conflicts separately. One the caller has not seen there appeared after the review.
+        if meta[4].elementsEqual("U".utf8) {
+            try requireState(conflicts,"Index changed or conflicts exist. Reload and inspect changes.")
+            continue
+        }
+        entries.insert(indexRecord([Data(meta[0].dropFirst())] + meta.dropFirst(),f[i+1]))
+    }
+    return entries
+}
+
+struct WorkingStatus {
+    let branch: Reference
+    let edits: [Edit]
+    let index: Set<Data>
+    let submodules: Bool
+
+    init(_ raw:Data) throws {
+        var oid = "", head = ""
+        var tracked = [(path:Data,edits:[Edit])](), untracked = [Edit]()
+        var index = Set<Data>(), submodules = false
+        func name(_ bytes:Data) throws -> String {
+            guard let file = String(data:bytes,encoding:.utf8), !file.hasSuffix("/") else {
                 throw GitFailure("Use Git for nested repositories or unsupported paths.")
             }
-            let xy = String(decoding:row.prefix(2),as:UTF8.self)
-            if ["DD","AU","UD","UA","DU","AA","UU"].contains(xy) {
-                edits.append(Edit(path:file,staged:false,status:"Conflict"))
-            } else if xy == "??" {
-                edits.append(Edit(path:file,staged:false,status:"New"))
-            } else {
-                for (i,c) in xy.enumerated() where c != " " {
+            return file
+        }
+        for row in raw.split(separator:0) {
+            // Paths come last and may contain or start with spaces, so splits are counted and empty fields kept.
+            func fields(_ count:Int) throws -> [Data] {
+                let f = row.split(separator:32,maxSplits:count-1,omittingEmptySubsequences:false)
+                guard f.count == count, f[1].count == 2 else { throw GitFailure("Unsupported change. Inspect it in Git.") }
+                return f
+            }
+            switch row.first {
+            case UInt8(ascii:"#"):
+                let header = String(decoding:row,as:UTF8.self)
+                if header.hasPrefix("# branch.oid ") { oid = String(header.dropFirst(13)) }
+                if header.hasPrefix("# branch.head ") { head = String(header.dropFirst(14)) }
+            case UInt8(ascii:"1"):
+                let f = try fields(9)
+                let file = try name(f[8])
+                var changes = [Edit]()
+                for (i,c) in String(decoding:f[1],as:UTF8.self).enumerated() where c != "." {
                     guard "AMDT".contains(c) else { throw GitFailure("Unsupported change. Inspect it in Git.") }
-                    edits.append(Edit(path:file,staged:i == 0,status:String(c)))
+                    changes.append(Edit(path:file,staged:i == 0,status:String(c)))
                 }
+                tracked.append((f[8],changes))
+                if f[1].first != UInt8(ascii:".") { index.insert(indexRecord([f[3],f[4],f[6],f[7],Data(f[1].prefix(1))],f[8])) }
+                if f[4].elementsEqual("160000".utf8) { submodules = true }
+            case UInt8(ascii:"u"):
+                let f = try fields(11)
+                tracked.append((f[10],[Edit(path:try name(f[10]),staged:false,status:"Conflict")]))
+            case UInt8(ascii:"?"):
+                untracked.append(Edit(path:try name(Data(row.dropFirst(2))),staged:false,status:"New"))
+            default:
+                throw GitFailure("Unsupported change. Inspect it in Git.")
             }
         }
-        return edits
+        // Git prints "(null)" when HEAD points at a ref outside refs/heads.
+        try requireState(head != "(detached)" && head != "(null)","Choose a local branch first.")
+        try requireState(oid != "(initial)","Make the first commit in Git before reviewing changes here.")
+        try requireState(isObjectID(oid) && !head.isEmpty,"Incomplete status response.")
+        branch = Reference(name:"refs/heads/"+head,oid:oid)
+        // Status lists conflicts after other entries. Keep one list in path order.
+        edits = tracked.sorted { $0.path.lexicographicallyPrecedes($1.path) }.flatMap(\.edits) + untracked
+        self.index = index
+        self.submodules = submodules
     }
 }
 
 public struct WorkingCopy: Sendable {
     public let branch: Reference
     public let edits: [Edit]
-    public var conflicts: Bool { edits.contains { $0.status == "Conflict" } }
+    public var conflicts: Bool { edits.hasConflicts }
     public let stagedPatch: String
-    let index: Data
-    let patch: Data
+    // HEAD plus these entries determine the whole index, so it never has to be listed.
+    let index: Set<Data>
+    let submodules: Bool
 }
 
 public struct EditPreview: Sendable {
@@ -80,16 +145,26 @@ extension Repository {
     private var diffFlags: [String] {
         ["--no-ext-diff","--no-textconv","--no-color","--no-renames","--full-index","--src-prefix=a/","--dst-prefix=b/","--unified=3"]
     }
-    private func indexEntries() throws -> Data { try run(["ls-files","--stage","-z"]) }
+    func stagedEntries(_ oid:String, conflicts:Bool = false) throws -> Set<Data> {
+        // Status hides intent-to-add files from the index side. Match it.
+        try parseRawEntries(run(["diff-index","--cached","--raw","-z","--no-renames","--no-abbrev",
+                                 "--ita-invisible-in-index","--ignore-submodules=none",oid,"--"]),conflicts:conflicts)
+    }
 
+    // One status reads HEAD, the index and the worktree together, and lists mode and blob ID for every
+    // index entry that differs from HEAD.
     public func workingCopy() throws -> WorkingCopy {
-        let branch = try headRef()
-        let index = try indexEntries()
-        let edits = try Edit.parse(run(["status","--no-renames","--porcelain=v1","-z","-uall","--ignore-submodules=none"]))
-        let patch = try run(["diff","--cached"] + diffFlags + [branch.oid,"--"],limit:4 << 20)
-        try verifyOwner(branch)
-        try requireState(try indexEntries() == index,"Index changed. Reload changes.")
-        return WorkingCopy(branch:branch,edits:edits,stagedPatch:String(decoding:patch,as:UTF8.self),index:index,patch:patch)
+        let status = try WorkingStatus(run(["status","--no-renames","--porcelain=v2","--branch","--no-ahead-behind",
+                                            "-z","-uall","--ignore-submodules=none"]))
+        var patch = Data()
+        let conflicts = status.edits.hasConflicts
+        if !status.index.isEmpty || conflicts {
+            // Pinned to the reported head, then checked against the reported index.
+            patch = try run(["diff","--cached"] + diffFlags + [status.branch.oid,"--"],limit:4 << 20)
+            try requireState(try stagedEntries(status.branch.oid,conflicts:conflicts) == status.index,"Index changed. Reload changes.")
+        }
+        return WorkingCopy(branch:status.branch,edits:status.edits,stagedPatch:String(decoding:patch,as:UTF8.self),
+                           index:status.index,submodules:status.submodules)
     }
 
     public func preview(_ edit:Edit, in copy:WorkingCopy) throws -> EditPreview {
@@ -122,25 +197,22 @@ extension Repository {
     func withReadyCheckout<T>(_ branch:Reference, _ body:(OperationStore) throws -> T) throws -> T {
         let store = try OperationStore(self)
         return try store.locked {
-            try ensureReady()
-            try verifyOwner(branch)
-            try requireState(try pendingIntegration() == nil,"Finish recovery before changing this checkout.")
+            try ensureReady(branch)
+            try requireState(try pendingIntegration(store) == nil,"Finish recovery before changing this checkout.")
             return try body(store)
         }
     }
 
+    // Callers have just checked that HEAD is still the reviewed commit.
     private func validateCopy(_ copy:WorkingCopy) throws {
-        let now = try workingCopy()
-        for entry in now.index.split(separator:0) where entry.starts(with:"160000 ".utf8) {
-            guard let separator = entry.firstIndex(of:9) else { throw GitFailure("Cannot check submodule.") }
-            let name = entry[entry.index(after:separator)...]
-            try requireState(!now.edits.contains { name.elementsEqual($0.path.utf8) },"Review submodule updates in Git before continuing.")
-        }
-        try requireState(!now.conflicts && now.branch == copy.branch && now.index == copy.index && now.patch == copy.patch,
+        try requireState(try !copy.conflicts && stagedEntries(copy.branch.oid) == copy.index,
                          "Index changed or conflicts exist. Reload and inspect changes.")
+        try requireState(!copy.submodules,"Review submodule updates in Git before continuing.")
     }
 
-    public func changeIndex(_ copy:WorkingCopy, preview selected:EditPreview, hunk:Int? = nil, line:Int? = nil) throws {
+    /// Returns the checkout as it is after the change.
+    @discardableResult
+    public func changeIndex(_ copy:WorkingCopy, preview selected:EditPreview, hunk:Int? = nil, line:Int? = nil) throws -> WorkingCopy {
         try withReadyCheckout(copy.branch) { store in
             try validateCopy(copy)
             let edit = selected.edit
@@ -155,7 +227,7 @@ extension Repository {
                 try piece.write(to:file,options:.withoutOverwriting)
                 defer { try? FileManager.default.removeItem(at:file) }
                 let args = ["apply","--cached","--whitespace=nowarn"] + (line == nil ? [] : ["--recount"]) + (edit.staged ? ["--reverse"] : [])
-                try action(args + ["--check","--",file.path])
+                // Without --reject, apply checks every hunk before it writes the index: all or nothing.
                 try action(args + ["--",file.path])
             } else if edit.staged {
                 try action(["--literal-pathspecs","restore","--staged","--source="+copy.branch.oid,"--",edit.path])
@@ -163,7 +235,9 @@ extension Repository {
                 let flags = edit.status == "New" ? [] : ["--update"]
                 try action(["--literal-pathspecs","add"] + flags + ["--",edit.path])
             }
-            try verifyOwner(copy.branch)
+            let fresh = try workingCopy()
+            try requireOwner(fresh.branch,copy.branch)
+            return fresh
         }
     }
 
@@ -174,19 +248,22 @@ extension Repository {
     }
 
     public func commit(_ copy:WorkingCopy, message:String, amend:Bool = false) throws -> String {
-        try withReadyCheckout(copy.branch) { _ in
+        try withReadyCheckout(copy.branch) { store in
             try requireState(!message.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !message.utf8.contains(0) && message.utf8.count < 65536,"Enter a commit message.")
             try validateCopy(copy)
-            try requireState(amend || !copy.patch.isEmpty,"Stage changes first.")
+            try requireState(amend || !copy.index.isEmpty,"Stage changes first.")
+            let tree = try action(["write-tree"])
+            // Comparing the tree itself proves that what gets committed is what was reviewed.
+            let entries = try parseRawEntries(run(["diff-tree","-r","--raw","-z","--no-renames","--no-abbrev",
+                                                   "--ignore-submodules=none",copy.branch.oid,tree,"--"]))
+            try requireState(entries == copy.index,"Index changed. Reload before committing.")
             var parents = copy.branch.oid
             if amend {
                 parents = try text(["show","-s","--format=%P",copy.branch.oid])
                 try requireState(!parents.contains(" "),"Use Git to amend merge commits.")
-                try requireState(try !savedBranches().contains { $0.branch.name == copy.branch.name },"Review saved work before amending.")
+                try requireState(try !savedBranches(store).contains { $0.branch.name == copy.branch.name },"Review saved work before amending.")
                 try action(["update-ref","refs/lean-git/history/"+UUID().uuidString,copy.branch.oid,""])
             }
-            let tree = try action(["write-tree"])
-            try requireState(try indexEntries() == copy.index,"Index changed. Reload before committing.")
             try verifyOwner(copy.branch)
             do { try action(["commit"] + (amend ? ["--amend"] : []) + ["-m",message]) }
             catch {

@@ -70,8 +70,7 @@ extension Repository {
     }
 
     public func historyPlan(_ kind:LocalAction, owner:Reference, target:Reference? = nil, commit:String? = nil) throws -> HistoryPlan {
-        try ensureReady()
-        try verifyOwner(owner)
+        try ensureReady(owner)
         try cleanForHistory(owner)
         if kind == .merge || kind == .rebase {
             guard let target, target.name != owner.name else { throw GitFailure("Choose a different branch.") }

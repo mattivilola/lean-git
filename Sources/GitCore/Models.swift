@@ -37,6 +37,33 @@ public struct Commit: Identifiable, Sendable, Hashable {
                           date: Date(timeIntervalSince1970: Double(field(i+3)) ?? 0), subject: field(i+4))
         }
     }
+
+    /// Stable reorder that never lists a parent above a loaded child. Iterative: skewed chains can be long.
+    static func childrenFirst(_ commits: [Commit]) throws -> [Commit] {
+        let rows = Dictionary(commits.enumerated().map { ($1.id,$0) }, uniquingKeysWith: { first,_ in first })
+        var children = [[Int]](repeating: [], count: commits.count)
+        for (i,commit) in commits.enumerated() {
+            for parent in commit.parents { if let row = rows[parent] { children[row].append(i) } }
+        }
+        var next = [Int](repeating: 0, count: commits.count)
+        var emitted = [Bool](repeating: false, count: commits.count)
+        var result = [Commit](), stack = [Int]()
+        result.reserveCapacity(commits.count)
+        for start in commits.indices {
+            try Task.checkCancellation()
+            stack.append(start)
+            while let i = stack.last {
+                if !emitted[i] && next[i] < children[i].count {
+                    stack.append(children[i][next[i]])
+                    next[i] += 1
+                } else {
+                    stack.removeLast()
+                    if !emitted[i] { emitted[i] = true; result.append(commits[i]) }
+                }
+            }
+        }
+        return result
+    }
 }
 
 public struct Change: Codable, Hashable, Identifiable, Sendable {

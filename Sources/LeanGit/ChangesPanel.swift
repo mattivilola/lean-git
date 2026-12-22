@@ -162,8 +162,7 @@ struct ChangesPanel: View {
     }
     func stage(_ copy:WorkingCopy,_ preview:EditPreview,_ hunk:Int?,line:Int? = nil) {
         run { repo in
-            try repo.changeIndex(copy,preview:preview,hunk:hunk,line:line)
-            let current = try repo.workingCopy()
+            let current = try repo.changeIndex(copy,preview:preview,hunk:hunk,line:line)
             return (current,Patch(current.stagedPatch))
         } done: { (self.copy,staged) = $0; selected = nil; reviewing = false }
     }

@@ -85,7 +85,7 @@ A save creates persistent local Git objects and a stash. Read [how recovery work
 ## Scope of this preview
 
 - Merge & Push needs a same-name upstream and matching local and remote tips. If its preview reports conflicts, open the destination, merge locally, resolve and review the push separately.
-- The graph starts with 300 rows and expands on demand to 10,000. Search covers loaded history. Merge commit details use the first parent. Renames appear as removal and addition.
+- The graph starts with 300 rows and expands on demand to 10,000. History is listed by commit date, with children always above their parents. Search covers loaded history. Merge commit details use the first parent. Renames appear as removal and addition.
 - History previews are limited to 2 MiB per file and clip lines over 8 KiB. Changes supports existing local branches with commits, up to 2 MiB per file and a 4 MiB staged patch. Partial staging is for ordinary text edits with up to 500 hunks. Renames appear as separate files. Use a hunk for CRLF files or a missing final newline. Use Git for large or unusual changes, submodules, LFS and the initial commit.
 - Rebase handles up to 200 non-merge commits with a single merge base. For merge topology, skip, drop or reword, use Git. The editor supports regular UTF-8 conflicts up to 2 MiB per version. Finish externally started operations in the original tool.
 - Lean Git checks for changes before writes. Other programs can still race with Git. Inspect the result after hooks run or if any operation is interrupted.

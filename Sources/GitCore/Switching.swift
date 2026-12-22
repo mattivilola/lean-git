@@ -77,7 +77,7 @@ extension Repository {
         try withReadyCheckout(copy.branch) { store in
             let now = try workingCopy()
             try requireState(now.edits == copy.edits && now.index == copy.index && !now.conflicts,"Changes moved. Reload before stashing.")
-            let saved = try savedBranches()
+            let saved = try savedBranches(store)
             try requireState(!saved.contains { $0.branch.name == copy.branch.name },"This branch already has a save. Check Recovery.")
             let stamp = try fingerprint()
             try requireState(!stamp.isEmpty,"No changes to save.")
@@ -89,8 +89,8 @@ extension Repository {
     }
 
     public func prepareSwitch(to target:Reference) throws -> SwitchPlan {
-        try ensureReady()
-        let from = try headRef()
+        let from = try ensureReady().head
+        try requireState(from.local,"Choose a local branch first.")
         try requireState(target.local && from.name != target.name,"Choose a different local branch.")
         try validate([from,target])
         try ensureFree(target)
@@ -171,8 +171,7 @@ extension Repository {
 
     private func restoreEdits(_ original:BranchSave,store:OperationStore) throws -> String {
         var save = original
-        try verifyOwner(save.branch)
-        try ensureReady()
+        try ensureReady(save.branch)
         try requireState(try statusBytes().isEmpty,"There are new changes here. The original save was left untouched.")
         try requireState(try branchIdentity(save.branch) == save.incarnation,"Branch identity changed. Review the saved copy.")
         guard save.phase == "saved", let stash = save.stash else { throw GitFailure("Restoration already attempted. Inspect the worktree and saved copy.") }

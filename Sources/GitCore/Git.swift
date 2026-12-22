@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 public struct GitFailure: LocalizedError, Sendable {
     public let message: String
@@ -6,7 +7,16 @@ public struct GitFailure: LocalizedError, Sendable {
     public init(_ message: String) { self.message = message }
 }
 
+/// The Git commands one task starts, so tests can hold operations to a process budget.
+final class ProcessTrace: Sendable {
+    private let calls = Mutex<[[String]]>([])
+    var commands:[[String]] { calls.withLock { $0 } }
+    func record(_ arguments:[String]) { calls.withLock { $0.append(arguments) } }
+}
+
 public struct Repository: Hashable, Sendable {
+    // Task-local because tests run in parallel.
+    @TaskLocal static var trace: ProcessTrace?
     public let path: String
     public var name: String { URL(filePath: path).lastPathComponent }
     public init(_ path: String) {
@@ -60,6 +70,7 @@ public struct Repository: Hashable, Sendable {
         child.standardOutput = output
         child.standardError = FileHandle.nullDevice
         child.standardInput = FileHandle.nullDevice
+        Self.trace?.record(arguments)
         try child.run()
         let handle = output.fileHandleForReading
         defer {
@@ -165,13 +176,15 @@ public struct Repository: Hashable, Sendable {
            cached.refs == refs, cached.trees == trees { return cached }
         var tips = ["--branches","--tags","--remotes"]
         if !current.oid.isEmpty && current.oid.contains(where: { $0 != "0" }) { tips.append(current.oid) }
-        let commits = try root.history(tips: tips, count: count)
+        // --topo-order walks all of history before the first row when there is no commit-graph. Date order only reads
+        // what is shown, but clock skew can put a parent above its child, which would break the graph.
+        let commits = try Commit.childrenFirst(root.history(tips: tips, count: count, topological: false))
         return Snapshot(current: current, trees: trees, refs: refs, commits: commits, requested: count)
     }
 
-    func history(tips: [String], count: Int) throws -> [Commit] {
-        let data = try run(["log","--no-show-signature","--no-notes","--no-decorate","--topo-order",
-                            "--format=%H%x00%P%x00%an%x00%at%x00%s","-z","-n",String(count)] + tips + ["--"])
+    func history(tips: [String], count: Int, topological: Bool = true) throws -> [Commit] {
+        let data = try run(["log","--no-show-signature","--no-notes","--no-decorate"] + (topological ? ["--topo-order"] : []) +
+                           ["--format=%H%x00%P%x00%an%x00%at%x00%s","-z","-n",String(count)] + tips + ["--"])
         return try Commit.parse(data)
     }
 
@@ -213,7 +226,7 @@ public struct Repository: Hashable, Sendable {
     }
 
     private func revisions(_ before: String?, _ after: String) throws -> [String] {
-        guard [before,after].compactMap({$0}).allSatisfy({ [40,64].contains($0.utf8.count) && $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } })
+        guard [before,after].compactMap({$0}).allSatisfy(isObjectID)
         else { throw GitFailure("Invalid revision.") }
         if let before { return ["diff",before,after] }
         return ["diff-tree","--root","--no-commit-id","-r",after]
