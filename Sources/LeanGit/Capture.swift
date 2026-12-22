@@ -56,6 +56,10 @@ import ScreenCaptureKit
             guard let master = session.branches.first(where:{ $0.name == "refs/heads/master" }) else { return }
             panel = "rebase"
             session.previewHistory(.rebase,target:master)
+        case "inbox":
+            panel = "inbox"
+            session.closePatch()
+            session.openInbox()
         case "resolution":
             panel = "resolution"
             session.sheet = .resolution
@@ -192,6 +196,7 @@ import ScreenCaptureKit
                 timing["files_ms"] = Double(elapsed())
                 timing["refs"] = Double(snap.refs.count)
                 timing["rows"] = Double(t.numberOfRows)
+                timing["initial_refreshes"] = Double(session.refreshes)
                 break
             }
         }

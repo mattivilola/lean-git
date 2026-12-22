@@ -401,7 +401,9 @@ struct HistoryFilter: Sendable {
                 Self.cache.store(files:files,repo,before,after)
                 changes = files
                 reading = false
-                preloadFiles()
+                // The initial selection isn't navigation. Don't compete with first paint
+                // by speculatively launching Git for adjacent commits.
+                if prefetched == nil { preloadFiles() }
             } catch {
                 if Task.isCancelled { return }
                 self?.staleJob?.cancel()
@@ -564,6 +566,17 @@ struct HistoryFilter: Sendable {
         tab?.activate()
         refreshBadges()
         if demo == nil { UserDefaults.standard.set(tab?.repo.path, forKey: "lastTab") }
+    }
+    @ObservationIgnored var needsActivationRefresh = false
+    func becameActive() {
+        // The initial focus already started the repository read. Only a return from
+        // another app warrants a second refresh. File watches run independently.
+        if needsActivationRefresh, !NSApp.isHidden, let active, active.snapshot != nil, !active.loading {
+            active.refresh()
+        }
+        needsActivationRefresh = false
+        active?.working.resume()
+        refreshBadges()
     }
     /// The other tabs wait until the first repository has drawn.
     func firstDrawn() {

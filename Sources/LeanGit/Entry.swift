@@ -13,10 +13,11 @@ import GitCore
                 .frame(minWidth: 980, minHeight: 610)
                 .preferredColorScheme(work.captureScheme)
                 .tint(LeanBrand.accent)
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    if !NSApp.isHidden && work.active?.snapshot != nil && work.active?.loading == false { work.active?.refresh() }
-                    work.active?.working.resume()
-                    work.refreshBadges()
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in
+                    work.needsActivationRefresh = true
+                }
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+                    work.becameActive()
                 }
                 .onReceive(NotificationCenter.default.publisher(for:NSWindow.didChangeOcclusionStateNotification)) { _ in
                     work.active?.working.resume()
@@ -116,22 +117,18 @@ struct WorkspaceView: View {
             if let tab = work.active {
                 tabs
                 Divider()
-                if tab.snapshot == nil && tab.error == nil {
-                    DelayedProgress(label:"Opening "+tab.repo.name).frame(maxWidth:.infinity,maxHeight:.infinity)
-                } else {
-                    HSplitView {
-                        if sidebar { Sidebar(tab:tab,work:work).frame(minWidth:172,idealWidth:212,maxWidth:238) }
-                        if tab.changesOpen {
-                            ChangesPanel(tab:tab).id(tab.id).frame(minWidth:651,maxWidth:.infinity)
-                        } else {
-                            History(split:$split,tab:tab).frame(minWidth:445,maxWidth:.infinity)
-                            if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
-                        }
-                    }.sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
-                    if showStatusBar {
-                        Divider()
-                        StatusBar(tab:tab)
+                HSplitView {
+                    if sidebar { Sidebar(tab:tab,work:work).frame(minWidth:172,idealWidth:212,maxWidth:238) }
+                    if tab.changesOpen {
+                        ChangesPanel(tab:tab).id(tab.id).frame(minWidth:651,maxWidth:.infinity)
+                    } else {
+                        History(split:$split,tab:tab).frame(minWidth:445,maxWidth:.infinity)
+                        if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
                     }
+                }.sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
+                if showStatusBar {
+                    Divider()
+                    StatusBar(tab:tab)
                 }
             } else {
                 ContentUnavailableView {
@@ -408,7 +405,7 @@ struct History: View {
                         Button("Blame & History…") { tab.inspect(file) }.disabled(tab.slow)
                     } else if let review = tab.comparison {
                         Text("Incoming").fontWeight(.semibold)
-                        Text(review.count > review.incoming.count ? "First \(review.incoming.count) of \(review.count)" : "\(review.count) commits")
+                        Text(review.count > review.incoming.count ? "First \(review.incoming.count) of \(review.count)" : "\(review.count) " + (review.count == 1 ? "commit" : "commits"))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button("All files (\(review.files.count))") { tab.allChanges() }.disabled(tab.selection == nil)
@@ -446,7 +443,7 @@ struct History: View {
                                 tab.setReviewed(review,!reviewed)
                             }.disabled(tab.stale || tab.reading || tab.busy != nil)
                         }
-                        Button("Inbox",systemImage:"tray") { tab.openInbox() }
+                        Button("Inbox",systemImage:"tray") { tab.inboxDestination = review.target.name; tab.openInbox() }
                     } else if tab.file == nil {
                         Button("Jump to HEAD") { if let c = snapshot.commits.first(where: { $0.id == snapshot.current.oid }) { tab.search = ""; tab.select(c) } }
                         Spacer()
@@ -485,7 +482,7 @@ struct Details: View {
                 if let c = tab.comparison, tab.selection == nil {
                     Text("Branch comparison").font(.subheadline).foregroundStyle(.secondary)
                     Text(c.source.short+" → "+c.target.short).font(.title3.bold())
-                    Text("\(c.count) incoming commits · Since common base").foregroundStyle(.secondary)
+                    Text("\(c.count) incoming " + (c.count == 1 ? "commit" : "commits") + " · Since common base").foregroundStyle(.secondary)
                     Text("Source  \(c.source.oid.prefix(9))\nTarget  \(c.target.oid.prefix(9))\nBase    \(c.base.prefix(9))").font(.system(.caption,design:.monospaced))
                     Text("Uncommitted edits excluded").foregroundStyle(.secondary)
                 } else if let commit = tab.selection {

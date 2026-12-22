@@ -50,7 +50,8 @@ struct ReviewInbox:View {
 
     init(tab:Session) {
         self.tab = tab
-        _destination = State(initialValue:tab.inboxDestination ?? tab.currentBranch?.name ?? tab.destination)
+        let previous = tab.inboxDestination.flatMap { tab.snapshot?.branch(named:$0)?.name }
+        _destination = State(initialValue:previous ?? tab.currentBranch?.name ?? tab.destination)
     }
 
     private var target:Reference? { tab.snapshot?.branch(named:destination) }
