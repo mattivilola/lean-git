@@ -15,9 +15,15 @@ import GitCore
                 .tint(LeanBrand.accent)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     if !NSApp.isHidden && work.active?.snapshot != nil && work.active?.loading == false { work.active?.refresh() }
+                    work.active?.working.resume()
+                    work.refreshBadges()
+                }
+                .onReceive(NotificationCenter.default.publisher(for:NSWindow.didChangeOcclusionStateNotification)) { _ in
+                    work.active?.working.resume()
                 }
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)) { _ in
                     work.active?.deactivate()
+                    work.cancelBadges()
                 }
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.didUnhideNotification)) { _ in
                     work.active?.activate()
@@ -53,24 +59,24 @@ import GitCore
                     .keyboardShortcut("w",modifiers:[.command,.shift])
             }
             CommandMenu("Repository") {
-                Button("Resolve & Continue…") { work.active?.sheet = .resolution }
+                Button("Resolve & Continue…") { work.active?.present(.resolution) }
                     .keyboardShortcut("r",modifiers:[.command,.shift])
-                    .disabled(work.active == nil || work.active?.busy != nil)
+                    .disabled(work.active == nil || work.active?.slow == true)
                 if let tab = work.active { LocalMenu(tab:tab) }
                 Divider()
-                Button("Changes and Commit…") { work.active?.sheet = .changes }
+                Button("Changes and Commit…") { work.active?.openChanges() }
                     .keyboardShortcut("g",modifiers:[.command,.shift])
-                    .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
-                Button("New Branch…") { if let b = work.active?.currentBranch { work.active?.sheet = .create(b) } }
+                    .disabled(work.active?.currentBranch == nil || work.active?.slow == true)
+                Button("New Branch…") { if let b = work.active?.currentBranch { work.active?.present(.create(b)) } }
                     .keyboardShortcut("b",modifiers:[.command,.shift])
-                    .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
+                    .disabled(work.active?.currentBranch == nil || work.active?.slow == true)
                 Divider()
                 Button("Fetch") { work.active?.fetchCurrent() }
                     .keyboardShortcut("f",modifiers:[.command,.shift])
-                    .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
+                    .disabled(work.active?.currentBranch == nil || work.active?.slow == true)
                 Button("Pull or Push…") { work.active?.reviewSync() }
                     .keyboardShortcut("s",modifiers:[.command,.shift])
-                    .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
+                    .disabled(work.active?.currentBranch == nil || work.active?.slow == true)
             }
             CommandMenu("Review") {
                 Toggle("Show Status Bar", isOn:$showStatusBar)
@@ -82,7 +88,7 @@ import GitCore
                 }.keyboardShortcut("m",modifiers:[.command,.shift])
                 Button("Find Commit…") { work.active?.findCommit() }.keyboardShortcut("f")
                     .disabled(work.active?.snapshot == nil || work.active?.sheet != nil || work.picker)
-                Button("Back to History") { work.active?.closePatch() }.keyboardShortcut(.escape,modifiers:[])
+                Button("Back to History") { work.active?.back() }.keyboardShortcut(.escape,modifiers:[])
                 Divider()
                 ForEach(Array(work.tabs.prefix(9).enumerated()),id:\.element.id) { index,tab in
                     Button(tab.repo.name) { work.focus(tab) }.keyboardShortcut(KeyEquivalent(Character(String(index+1))))
@@ -97,6 +103,8 @@ struct WorkspaceView: View {
     @AppStorage("showStatusBar") private var showStatusBar = true
     @State private var sidebar = true
     @State private var inspector = true
+    // Held here so that it survives a visit to Changes.
+    @State private var split = false
     @State private var find = ""
     @FocusState private var finding: Bool
     private var found: [Session] { work.tabs.filter { find.isEmpty || $0.repo.path.localizedCaseInsensitiveContains(find) } }
@@ -107,10 +115,13 @@ struct WorkspaceView: View {
                 Divider()
                 HSplitView {
                     if sidebar { Sidebar(tab:tab,work:work).frame(minWidth:172,idealWidth:212,maxWidth:238) }
-                    History(tab:tab).frame(minWidth:445,maxWidth:.infinity)
-                        .sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
-                    if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
-                }
+                    if tab.changesOpen {
+                        ChangesPanel(tab:tab).id(tab.id).frame(minWidth:651,maxWidth:.infinity)
+                    } else {
+                        History(split:$split,tab:tab).frame(minWidth:445,maxWidth:.infinity)
+                        if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
+                    }
+                }.sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
                 if showStatusBar {
                     Divider()
                     StatusBar(tab:tab)
@@ -129,6 +140,9 @@ struct WorkspaceView: View {
             }
         }
         .background(Color(nsColor:.windowBackgroundColor))
+        .onChange(of:work.active?.snapshot != nil || work.active?.error != nil,initial:true) { _,ready in
+            if ready { work.firstDrawn() }
+        }
         .toolbar {
             ToolbarItem(placement:.navigation) {
                 Button("Toggle sidebar",systemImage:"sidebar.left") { sidebar.toggle() }
@@ -147,17 +161,18 @@ struct WorkspaceView: View {
             ToolbarItemGroup {
                 if let tab = work.active, let branch = tab.currentBranch {
                     Group {
-                        Button("Changes",systemImage:"square.and.pencil") { tab.sheet = .changes }.help("Changes and commit ⇧⌘G")
-                        Button("Branch",systemImage:"arrow.triangle.branch") { tab.sheet = .create(branch) }.help("New branch ⇧⌘B")
+                        Button("Changes",systemImage:"square.and.pencil") { tab.openChanges() }.help("Changes and commit ⇧⌘G")
+                        Button("Branch",systemImage:"arrow.triangle.branch") { tab.present(.create(branch)) }.help("New branch ⇧⌘B")
                         Button("Fetch",systemImage:"arrow.down.circle") { tab.fetchCurrent() }.help("Fetch ⇧⌘F")
                         Button("Sync",systemImage:"arrow.up.arrow.down") { tab.reviewSync() }.help("Review pull or push ⇧⌘S")
-                    }.disabled(tab.busy != nil)
+                    }.disabled(tab.slow)
                 }
                 Button { work.active?.refresh(force:true) } label: {
                     Label { Text("Refresh") } icon: { RefreshIcon(loading:work.active?.loading == true) }
                 }.accessibilityLabel("Refresh").help("Refresh ⌘R")
                 Button("Switch repository",systemImage:"magnifyingglass") { work.picker = true }
                 Button("Toggle inspector",systemImage:"sidebar.right") { inspector.toggle() }
+                    .disabled(work.active?.changesOpen == true)
             }
         }
         .sheet(isPresented:$work.picker) {
@@ -214,13 +229,16 @@ struct Sidebar: View {
             } else { Spacer() }
             Divider()
             if tab.paused {
-                Button("Resolve & Continue…") { tab.sheet = .resolution }
-                    .buttonStyle(.borderedProminent).padding(10).disabled(tab.busy != nil)
+                Button("Resolve & Continue…") { tab.present(.resolution) }
+                    .buttonStyle(.borderedProminent).padding(10).disabled(tab.slow)
             } else {
-            Button { tab.sheet = .changes } label: {
-                Label("Changes & Commit",systemImage:"square.and.pencil")
-                    .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).padding(12).disabled(tab.busy != nil || tab.currentBranch == nil)
+            Button { tab.openChanges() } label: {
+                HStack {
+                    Label("Changes & Commit",systemImage:"square.and.pencil")
+                    Spacer()
+                    WorkBadge(badge:tab.working.badge,tracking:false)
+                }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(12).disabled(tab.slow || tab.currentBranch == nil)
             }
         }.background(.background.secondary)
     }
@@ -269,6 +287,7 @@ struct Sidebar: View {
                             .foregroundStyle(current ? LeanBrand.accent : .secondary)
                         Text(label).lineLimit(1).truncationMode(.middle).fontWeight(current ? .semibold : .regular)
                         Spacer()
+                        if current { WorkBadge(badge:tab.working.badge,files:false) }
                         if tab.saves.contains(where: { $0.branch.name == ref.name }) {
                             Image(systemName:"tray.full").help("Saved work")
                         }
@@ -303,8 +322,36 @@ struct Sidebar: View {
 
 }
 
+/// Operation state, errors and recovery, shared by History and Changes.
+struct Banners: View {
+    let tab:Session
+    // Changes shows progress in its header, where it does not move the layout on every stage.
+    var showsBusy = true
+    var body: some View {
+        let busy = showsBusy ? tab.busy : nil
+        if busy != nil || tab.integration != nil || !tab.saves.isEmpty || tab.notice != nil {
+            HStack {
+                if let busy { ProgressView().controlSize(.small); Text(busy) }
+                else if tab.integration != nil { Label("Check unfinished integration",systemImage:"exclamationmark.triangle") }
+                else if let notice = tab.notice { Text(notice); Button("Dismiss",systemImage:"xmark"){tab.notice=nil}.labelStyle(.iconOnly) }
+                Spacer()
+                if tab.integration != nil || !tab.saves.isEmpty {
+                    Button("Recovery (\(tab.saves.count + (tab.integration == nil ? 0 : 1)))") { tab.present(.recovery) }.disabled(tab.slow)
+                }
+            }.padding(10).background(LeanBrand.accent.opacity(0.08))
+        }
+        if let error = tab.error {
+            HStack { Text(error); Spacer(); Button("Dismiss") { tab.error = nil } }.padding(9).background(.orange.opacity(0.14))
+        }
+        if tab.stale {
+            HStack { Label("Branches changed since this review",systemImage:"exclamationmark.triangle")
+                Spacer(); Button("Refresh review") { tab.compare() }.disabled(!tab.canCompare) }.padding(9).background(.orange.opacity(0.15))
+        }
+    }
+}
+
 struct History: View {
-    @State private var split = false
+    @Binding var split:Bool
     @FocusState private var searching: Bool
     @Bindable var tab: Session
     var body: some View {
@@ -317,34 +364,17 @@ struct History: View {
                 Menu {
                     LocalMenu(tab:tab)
                     Divider()
-                    Button("Resolve & Continue…") { tab.sheet = .resolution }
+                    Button("Resolve & Continue…") { tab.present(.resolution) }
                 } label: { Image(systemName:"ellipsis.circle") }
-                    .menuStyle(.borderlessButton).fixedSize().help("Local history actions").disabled(tab.busy != nil)
+                    .menuStyle(.borderlessButton).fixedSize().help("Local history actions").disabled(tab.slow)
                 Button("Compare") { tab.compare() }.disabled(!tab.canCompare)
                 Button("Merge & Push…") {
                     if let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
-                }.disabled(!tab.canCompare || tab.selectedRef?.local != true || tab.targetRef?.local != true || tab.busy != nil)
+                }.disabled(!tab.canCompare || tab.selectedRef?.local != true || tab.targetRef?.local != true || tab.slow)
                     .buttonStyle(.borderedProminent)
             }.padding(.horizontal,12).frame(height:47)
             Divider()
-            if tab.busy != nil || tab.integration != nil || !tab.saves.isEmpty || tab.notice != nil {
-                HStack {
-                    if let busy = tab.busy { ProgressView().controlSize(.small); Text(busy) }
-                    else if tab.integration != nil { Label("Check unfinished integration",systemImage:"exclamationmark.triangle") }
-                    else if let notice = tab.notice { Text(notice); Button("Dismiss",systemImage:"xmark"){tab.notice=nil}.labelStyle(.iconOnly) }
-                    Spacer()
-                    if tab.integration != nil || !tab.saves.isEmpty {
-                        Button("Recovery (\(tab.saves.count + (tab.integration == nil ? 0 : 1)))") { tab.sheet = .recovery }.disabled(tab.busy != nil)
-                    }
-                }.padding(10).background(LeanBrand.accent.opacity(0.08))
-            }
-            if let error = tab.error {
-                HStack { Text(error); Spacer(); Button("Dismiss") { tab.error = nil } }.padding(9).background(.orange.opacity(0.14))
-            }
-            if tab.stale {
-                HStack { Label("Branches changed since this review",systemImage:"exclamationmark.triangle")
-                    Spacer(); Button("Refresh review") { tab.compare() }.disabled(!tab.canCompare) }.padding(9).background(.orange.opacity(0.15))
-            }
+            Banners(tab:tab)
             if let snapshot = tab.snapshot {
                 HStack {
                     if let file = tab.file {
@@ -352,7 +382,7 @@ struct History: View {
                         Divider().frame(height:15)
                         Text(file.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer()
-                        Button("Blame & History…") { tab.inspect(file) }.disabled(tab.busy != nil)
+                        Button("Blame & History…") { tab.inspect(file) }.disabled(tab.slow)
                     } else {
                         Text("History").fontWeight(.semibold)
                         Text("\(snapshot.commits.count) loaded").foregroundStyle(.secondary)
@@ -456,7 +486,7 @@ struct Details: View {
                             if !dir.isEmpty { Text(dir).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                         }
                     }.padding(.vertical,4).help(file.path).tag(file.id)
-                    .contextMenu { Button("Blame & History…") { tab.inspect(file) }.disabled(tab.busy != nil || tab.reading) }
+                    .contextMenu { Button("Blame & History…") { tab.inspect(file) }.disabled(tab.slow || tab.reading) }
                 }
             }.listStyle(.inset)
                 // Not .disabled, which would dim the list on every quick load.
@@ -520,9 +550,13 @@ private struct BranchPicker: View {
 
 /// Stays invisible through fast loads so they do not flash a spinner.
 struct DelayedProgress: View {
+    var label:String?
     @State private var visible = false
     var body: some View {
-        ProgressView().opacity(visible ? 1 : 0).accessibilityHidden(!visible)
+        HStack(spacing:6) {
+            ProgressView()
+            if let label { Text(label).foregroundStyle(.secondary) }
+        }.opacity(visible ? 1 : 0).accessibilityHidden(!visible)
             .task {
                 do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
                 visible = true

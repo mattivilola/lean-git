@@ -53,6 +53,7 @@ struct RepositoryTabs: View {
                 if work.tabs.filter({ $0.repo.name == tab.repo.name }).count > 1 {
                     Text(URL(filePath:tab.repo.path).deletingLastPathComponent().lastPathComponent).foregroundStyle(.secondary)
                 }
+                WorkBadge(badge:tab.working.badge)
             }.frame(height:30).contentShape(Rectangle())
                 .gesture(dragging(tab))
                 .onTapGesture { work.focus(tab) }

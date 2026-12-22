@@ -2,17 +2,17 @@ import Foundation
 import Testing
 @testable import GitCore
 
-private func traced<T>(_ body:() throws -> T) throws -> (T,[[String]]) {
+func traced<T>(_ body:() throws -> T) throws -> (T,[[String]]) {
     let trace = ProcessTrace()
     let value = try Repository.$trace.withValue(trace) { try body() }
     return (value,trace.commands)
 }
 
-private func rows(_ count:Int,_ changes:[Int:String] = [:]) -> String {
+func rows(_ count:Int,_ changes:[Int:String] = [:]) -> String {
     (0..<count).map { (changes[$0] ?? "row \($0)")+"\n" }.joined()
 }
 
-private extension Fixture {
+extension Fixture {
     func index() throws -> Data { try Data(contentsOf:path.appending(path:".git/index")) }
     func leanRefs() throws -> Data { try git("for-each-ref","refs/lean-git") }
     func executable(_ file:String) throws {

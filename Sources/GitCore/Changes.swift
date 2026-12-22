@@ -11,7 +11,12 @@ public struct Edit: Sendable, Identifiable, Hashable {
 
 private extension [Edit] {
     var hasConflicts: Bool { contains { $0.status == "Conflict" } }
+    // By bytes, like Edit.id: two spellings of one name can be two files.
+    var files: Int { Set(map { Data($0.path.utf8) }).count }
 }
+
+// A larger staged patch is cut short for display.
+private let stagedPatchLimit = 4 << 20
 
 // An index entry that differs from HEAD, in one form for both status and raw diff output.
 private func indexRecord(_ fields:[Data], _ path:Data) -> Data {
@@ -95,14 +100,52 @@ struct WorkingStatus {
     }
 }
 
-public struct WorkingCopy: Sendable {
+public struct WorkingCopy: Sendable, Equatable {
     public let branch: Reference
     public let edits: [Edit]
     public var conflicts: Bool { edits.hasConflicts }
     public let stagedPatch: String
+    /// False when the staged patch was too large to read whole, so it cannot count as reviewed.
+    public let stagedPatchComplete: Bool
     // HEAD plus these entries determine the whole index, so it never has to be listed.
     let index: Set<Data>
     let submodules: Bool
+
+    public var files: Int { edits.files }
+
+    public func overview(tracking:Tracking?) -> Overview { Overview(files:files,conflicts:conflicts,tracking:tracking) }
+
+    /// Whether a review of what is staged still describes this copy.
+    public func sameIndex(as other:WorkingCopy) -> Bool {
+        branch == other.branch && index == other.index && conflicts == other.conflicts
+    }
+
+    /// The edit to show after `handled`, all from one side of `old`, were staged or unstaged.
+    public func following(_ handled:[Edit], in old:WorkingCopy) -> Edit? {
+        let present = Dictionary(edits.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
+        // A file that was only partly moved keeps the selection.
+        if handled.count == 1, let same = present[handled[0].id] { return same }
+        let done = Set(handled.map(\.id))
+        let positions = old.edits.indices.filter { done.contains(old.edits[$0].id) }
+        guard let first = positions.first, let last = positions.last else { return nil }
+        func remaining(_ edit:Edit) -> Edit? { edit.staged == old.edits[first].staged ? present[edit.id] : nil }
+        return old.edits[(last+1)...].lazy.compactMap(remaining).first
+            ?? old.edits[..<first].reversed().lazy.compactMap(remaining).first
+    }
+}
+
+public struct Tracking: Sendable, Equatable {
+    public let upstream: String
+    public let ahead, behind: Int
+    /// The upstream is configured but no longer exists.
+    public let gone: Bool
+}
+
+/// What a tab that is not open needs for its badges.
+public struct Overview: Sendable, Equatable {
+    public let files: Int
+    public let conflicts: Bool
+    public let tracking: Tracking?
 }
 
 public struct EditPreview: Sendable {
@@ -114,6 +157,9 @@ public struct EditPreview: Sendable {
     public let allowsLines:Bool
     public let hunks:[String]
     public let patch:Patch
+
+    /// Staging compares these bytes, so an equal decoded diff is not enough to keep a preview.
+    public func matches(_ other:EditPreview) -> Bool { edit == other.edit && bytes == other.bytes }
 
     /// Keep the index side of every unselected edit as context, then let Git recount the hunk.
     func singleLine(_ number:Int) throws -> Data {
@@ -154,17 +200,48 @@ extension Repository {
     // One status reads HEAD, the index and the worktree together, and lists mode and blob ID for every
     // index entry that differs from HEAD.
     public func workingCopy() throws -> WorkingCopy {
-        let status = try WorkingStatus(run(["status","--no-renames","--porcelain=v2","--branch","--no-ahead-behind",
-                                            "-z","-uall","--ignore-submodules=none"]))
+        let status = try workingStatus()
         var patch = Data()
         let conflicts = status.edits.hasConflicts
         if !status.index.isEmpty || conflicts {
             // Pinned to the reported head, then checked against the reported index.
-            patch = try run(["diff","--cached"] + diffFlags + [status.branch.oid,"--"],limit:4 << 20)
+            patch = try run(["diff","--cached"] + diffFlags + [status.branch.oid,"--"],limit:stagedPatchLimit,preview:true)
             try requireState(try stagedEntries(status.branch.oid,conflicts:conflicts) == status.index,"Index changed. Reload changes.")
         }
+        // A cut patch is the limit plus a note, so only a whole one fits within it.
         return WorkingCopy(branch:status.branch,edits:status.edits,stagedPatch:String(decoding:patch,as:UTF8.self),
-                           index:status.index,submodules:status.submodules)
+                           stagedPatchComplete:patch.count <= stagedPatchLimit,index:status.index,submodules:status.submodules)
+    }
+
+    private func workingStatus() throws -> WorkingStatus {
+        try WorkingStatus(run(["status","--no-renames","--porcelain=v2","--branch","--no-ahead-behind",
+                               "-z","-uall","--ignore-submodules=none"]))
+    }
+
+    /// Nil when the branch has no upstream.
+    public func tracking(_ branch:Reference) throws -> Tracking? {
+        let rows = try text(["for-each-ref","--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)",branch.name])
+        // The pattern also matches refs below this name, so take only the exact one.
+        guard let row = rows.split(separator:"\n").map({ $0.split(separator:"\0",omittingEmptySubsequences:false) })
+            .first(where:{ $0.count == 3 && $0[0].utf8.elementsEqual(branch.name.utf8) }) else {
+            throw GitFailure("That branch no longer exists. Refresh and try again.")
+        }
+        guard !row[1].isEmpty else { return nil }
+        let gone = row[2] == "gone"
+        var ahead = 0, behind = 0
+        for part in gone || row[2].isEmpty ? [] : String(row[2]).components(separatedBy:", ") {
+            let words = part.split(separator:" ")
+            guard words.count == 2, let count = Int(words[1]), words[0] == "ahead" || words[0] == "behind" else {
+                throw GitFailure("Unexpected upstream status from Git.")
+            }
+            if words[0] == "ahead" { ahead = count } else { behind = count }
+        }
+        return Tracking(upstream:String(row[1]),ahead:ahead,behind:behind,gone:gone)
+    }
+
+    public func overview() throws -> Overview {
+        let status = try workingStatus()
+        return Overview(files:status.edits.files,conflicts:status.edits.hasConflicts,tracking:try tracking(status.branch))
     }
 
     public func preview(_ edit:Edit, in copy:WorkingCopy) throws -> EditPreview {
@@ -210,11 +287,29 @@ extension Repository {
         try requireState(!copy.submodules,"Review submodule updates in Git before continuing.")
     }
 
+    // Both kinds of staging check the reviewed index before writing and read the result back.
+    private func writeIndex(_ copy:WorkingCopy, _ write:(OperationStore) throws -> Void) throws -> WorkingCopy {
+        try withReadyCheckout(copy.branch) { store in
+            try validateCopy(copy)
+            try write(store)
+            let fresh = try workingCopy()
+            try requireOwner(fresh.branch,copy.branch)
+            return fresh
+        }
+    }
+
+    // Input for Git that must not be on the command line. It lives only as long as the call.
+    private func withInput(_ data:Data, _ suffix:String, _ store:OperationStore, _ body:(String) throws -> Void) throws {
+        let file = store.checkout.appending(path:UUID().uuidString+suffix)
+        try data.write(to:file,options:.withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at:file) }
+        try body(file.path)
+    }
+
     /// Returns the checkout as it is after the change.
     @discardableResult
     public func changeIndex(_ copy:WorkingCopy, preview selected:EditPreview, hunk:Int? = nil, line:Int? = nil) throws -> WorkingCopy {
-        try withReadyCheckout(copy.branch) { store in
-            try validateCopy(copy)
+        try writeIndex(copy) { store in
             let edit = selected.edit
             let current = try preview(edit,in:copy)
             try requireState(!current.bytes.isEmpty && current.bytes == selected.bytes,"File changed. Reload and review it again.")
@@ -223,21 +318,45 @@ extension Repository {
                 if let line { piece = try current.singleLine(line) }
                 else if let hunk, current.pieces.indices.contains(hunk) { piece = current.pieces[hunk] }
                 else { throw GitFailure("Select a valid text hunk.") }
-                let file = store.checkout.appending(path:UUID().uuidString+".patch")
-                try piece.write(to:file,options:.withoutOverwriting)
-                defer { try? FileManager.default.removeItem(at:file) }
                 let args = ["apply","--cached","--whitespace=nowarn"] + (line == nil ? [] : ["--recount"]) + (edit.staged ? ["--reverse"] : [])
                 // Without --reject, apply checks every hunk before it writes the index: all or nothing.
-                try action(args + ["--",file.path])
+                try withInput(piece,".patch",store) { try action(args + ["--",$0]) }
             } else if edit.staged {
                 try action(["--literal-pathspecs","restore","--staged","--source="+copy.branch.oid,"--",edit.path])
             } else {
                 let flags = edit.status == "New" ? [] : ["--update"]
                 try action(["--literal-pathspecs","add"] + flags + ["--",edit.path])
             }
-            let fresh = try workingCopy()
-            try requireOwner(fresh.branch,copy.branch)
-            return fresh
+        }
+    }
+
+    /// Stages or unstages whole files from one side. Unlike a single reviewed edit, no preview is
+    /// compared: each file is staged as it is now.
+    @discardableResult
+    public func changeIndex(_ copy:WorkingCopy, edits:[Edit]) throws -> WorkingCopy {
+        guard let staged = edits.first?.staged else { throw GitFailure("Select files first.") }
+        try requireState(edits.allSatisfy { $0.staged == staged },"Stage and unstage files separately.")
+        let listed = Set(copy.edits)
+        try requireState(edits.allSatisfy(listed.contains),"Reload changes to stage these files.")
+        try requireState(!edits.hasConflicts,"Resolve conflicts before staging.")
+        return try writeIndex(copy) { store in
+            func write(_ command:[String], _ group:[Edit]) throws {
+                guard !group.isEmpty else { return }
+                // NUL-separated, so any name is read as is. Thousands of names would not fit as arguments.
+                try withInput(Data(group.map { $0.path+"\0" }.joined().utf8),".paths",store) {
+                    try action(["--literal-pathspecs"] + command + ["--pathspec-from-file="+$0,"--pathspec-file-nul"])
+                }
+            }
+            if staged { return try write(["restore","--staged","--source="+copy.branch.oid],edits) }
+            let new = edits.filter { $0.status == "New" }
+            // Git would add everything inside a path that has since become a directory.
+            for edit in new {
+                var info = stat()
+                try requireState(lstat(path+"/"+edit.path,&info) == 0 && [S_IFREG,S_IFLNK].contains(info.st_mode & S_IFMT),
+                                 "File changed. Reload and review it again.")
+            }
+            try write(["add","--update"],edits.filter { $0.status != "New" })
+            try write(["add"],new)
         }
     }
 
@@ -251,6 +370,7 @@ extension Repository {
         try withReadyCheckout(copy.branch) { store in
             try requireState(!message.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !message.utf8.contains(0) && message.utf8.count < 65536,"Enter a commit message.")
             try validateCopy(copy)
+            try requireState(copy.stagedPatchComplete,"The staged patch is too large to review here. Unstage files or commit in Git.")
             try requireState(amend || !copy.index.isEmpty,"Stage changes first.")
             let tree = try action(["write-tree"])
             // Comparing the tree itself proves that what gets committed is what was reviewed.

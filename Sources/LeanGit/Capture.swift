@@ -62,17 +62,22 @@ import ScreenCaptureKit
         default:
             panel = "changes"
             session.closePatch()
-            session.sheet = .changes
+            session.openChanges()
+            let working = session.working
+            for _ in 0..<80 {
+                try? await Task.sleep(for:.milliseconds(100))
+                if working.copy != nil && !working.reloading && (working.selection.isEmpty || working.shown != nil) { break }
+            }
         }
         try? await Task.sleep(for:.seconds(2))
-        if let sheet = window.attachedSheet {
-            let frame = demo == "1" ? sheet : window
+        // Changes is part of the window; the other panels are sheets over it.
+        if panel == "changes" || window.attachedSheet != nil {
             do {
                 let content = try await SCShareableContent.currentProcess
-                if let own = content.windows.first(where: { $0.windowID == CGWindowID(frame.windowNumber) }) {
+                if let own = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) {
                     let config = SCStreamConfiguration()
-                    config.width = Int(frame.frame.width)*2
-                    config.height = Int(frame.frame.height)*2
+                    config.width = Int(window.frame.width)*2
+                    config.height = Int(window.frame.height)*2
                     config.showsCursor = false
                     config.ignoreShadowsSingleWindow = true
                     let image = try await SCScreenshotManager.captureImage(

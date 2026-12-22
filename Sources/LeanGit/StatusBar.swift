@@ -89,15 +89,7 @@ struct StatusBar: View {
         let head: String?
         let refs: [Reference]
     }
-    private func checkVisibility() {
-        // The demo harness captures our window even when another app covers it.
-        let env = ProcessInfo.processInfo.environment
-        if env["LEANGIT_FIXTURES"] != nil && env["LEANGIT_CAPTURE"] != nil {
-            visible = true
-            return
-        }
-        visible = !NSApp.isHidden && NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
-    }
+    private func checkVisibility() { visible = windowOnScreen() }
     var body: some View {
         let key = Key(session:tab.id,visible:visible,head:tab.snapshot?.current.oid,refs:tab.snapshot?.refs ?? [])
         HStack(spacing:16) {

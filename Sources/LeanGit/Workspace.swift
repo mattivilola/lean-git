@@ -6,21 +6,21 @@ import SwiftUI
 private final class Watch {
     var stream: FSEventStreamRef?
     let changed: @Sendable () -> Void
-    let roots:[String]
+    let ignored:[String]
     private func receive(_ count:Int,_ paths:UnsafeMutableRawPointer,_ flags:UnsafePointer<FSEventStreamEventFlags>) {
         let names = paths.assumingMemoryBound(to:UnsafePointer<CChar>.self)
         for i in 0..<count {
             let event = String(cString:names[i])
             if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged) != 0 ||
-               !roots.contains(where:{ event.hasPrefix($0+"/objects/") || event.hasPrefix($0+"/logs/") }) {
+               !ignored.contains(where:{ event.hasPrefix($0) }) {
                 changed()
                 return
             }
         }
     }
-    init(_ paths: [String], changed: @escaping @Sendable () -> Void) {
+    init(_ paths: [String], ignoring: [String], changed: @escaping @Sendable () -> Void) {
         self.changed = changed
-        roots = paths
+        ignored = ignoring
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
         stream = FSEventStreamCreate(nil, { _, opaque, count, paths, flags, _ in
@@ -41,8 +41,15 @@ private final class Watch {
     }
 }
 
+// FSEvents reports real paths, which URL standardization shortens.
+private func realPath(_ path:String) -> String {
+    guard let resolved = realpath(path,nil) else { return path }
+    defer { free(resolved) }
+    return String(cString:resolved)
+}
+
 @MainActor
-private func read<T: Sendable>(priority:TaskPriority = .userInitiated,_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+func read<T: Sendable>(priority:TaskPriority = .userInitiated,_ operation: @escaping @Sendable () throws -> T) async throws -> T {
     let worker = Task.detached(priority: priority, operation: operation)
     return try await withTaskCancellationHandler {
         let value = try await worker.value
@@ -71,7 +78,21 @@ struct HistoryFilter: Sendable {
     }
     @ObservationIgnored var activity: (head: String, refs: [Reference], times: [Int], sampled: Date)?
     var sheet: OperationSheet?
-    var busy: String?
+    var busy: String? {
+        didSet {
+            guard (busy == nil) != (oldValue == nil) else { return }
+            slowJob?.cancel()
+            guard busy != nil else { if slow { slow = false }; return }
+            slowJob = Task { [weak self] in
+                do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+                if !Task.isCancelled { self?.slow = true }
+            }
+        }
+    }
+    /// The operation outlasted a blink. Controls dim on this, or every stage would make them flicker.
+    /// Actions check `busy` themselves.
+    private(set) var slow = false
+    @ObservationIgnored private var slowJob: Task<Void,Never>?
     var notice: String?
     var saves: [BranchSave] = []
     var integration: Integration?
@@ -119,6 +140,7 @@ struct HistoryFilter: Sendable {
     @ObservationIgnored var reviewAnchor: String?
     @ObservationIgnored var patchOrigin = NSPoint.zero
     private var watch: Watch?
+    @ObservationIgnored private var treeWatch: Watch?
     @ObservationIgnored private var refreshJob: Task<Void,Never>?
     @ObservationIgnored private var reviewJob: Task<Void,Never>?
     @ObservationIgnored private var patchJob: Task<Void,Never>?
@@ -128,12 +150,30 @@ struct HistoryFilter: Sendable {
     @ObservationIgnored private var filterJob: Task<Void,Never>?
     @ObservationIgnored private var lastSelect: ContinuousClock.Instant?
     private var refreshAgain = false
-    private var active = false
+    private(set) var active = false
+    let working = WorkingChanges()
+    var changesOpen = false
     @ObservationIgnored var refreshes = 0
     init(path: String) {
         repo = Repository(path)
         expanded = Set(UserDefaults.standard.stringArray(forKey:"folders."+repo.path) ?? [])
         destination = UserDefaults.standard.string(forKey: "target."+repo.path) ?? ""
+        working.tab = self
+    }
+
+    func openChanges() {
+        guard currentBranch != nil, busy == nil else { return }
+        sheet = nil
+        changesOpen = true
+        working.open()
+    }
+    /// Opens a panel unless an operation is running.
+    func present(_ panel:OperationSheet) {
+        if busy == nil { sheet = panel }
+    }
+    /// Escape leaves Changes first. An open history patch stays behind it.
+    func back() {
+        if changesOpen { changesOpen = false } else { closePatch() }
     }
 
     var branches: [Reference] { snapshot?.branches ?? [] }
@@ -159,6 +199,8 @@ struct HistoryFilter: Sendable {
         debounce?.cancel()
         preloadJob?.cancel()
         watch = nil
+        treeWatch = nil
+        working.cancel()
         refreshJob?.cancel()
         refreshAgain = false
         loading = false
@@ -168,6 +210,7 @@ struct HistoryFilter: Sendable {
         guard active, NSApp?.isHidden != true else { return }
         debounce?.cancel()
         debounce = nil
+        working.refresh(urgently:force)
         if loading { refreshAgain = true; return }
         loading = true
         refreshes += 1
@@ -185,7 +228,7 @@ struct HistoryFilter: Sendable {
                 guard let self else { return }
                 if watch == nil || watched != paths {
                     watched = paths
-                    watch = Watch(paths) { [weak self] in
+                    watch = Watch(paths,ignoring:paths.flatMap { [$0+"/objects/",$0+"/logs/"] }) { [weak self] in
                         Task { @MainActor in
                             guard let self, self.active else { return }
                             self.debounce?.cancel()
@@ -196,6 +239,13 @@ struct HistoryFilter: Sendable {
                         }
                     }
                 }
+                if treeWatch == nil {
+                    // The Git directory has its own stream above.
+                    treeWatch = Watch([repo.path],ignoring:[realPath(repo.path)+"/.git/"]) { [weak self] in
+                        Task { @MainActor in self?.working.refresh() }
+                    }
+                }
+                working.resume()
                 if paused != inProgress { paused = inProgress }
                 if integration != nil || pending != nil { integration = pending }
                 if !saves.isEmpty || !branchSaves.isEmpty { saves = branchSaves }
@@ -241,6 +291,7 @@ struct HistoryFilter: Sendable {
     }
 
     func reveal(_ ref: Reference) {
+        changesOpen = false
         if !ref.tag { source = ref.name }
         guard let commit = snapshot?.commits.first(where: { $0.id == ref.oid }) else {
             error = "This tip is outside the loaded history. Load more rows or compare the branch directly."
@@ -301,6 +352,7 @@ struct HistoryFilter: Sendable {
     }
     func compare() {
         guard canCompare, let from = selectedRef, let to = targetRef else { return }
+        changesOpen = false
         startReview()
         staleJob?.cancel()
         changes = []
@@ -411,6 +463,7 @@ struct HistoryFilter: Sendable {
         }
     }
     func findCommit() {
+        changesOpen = false
         closePatch()
         findRequested = true
     }
@@ -424,6 +477,9 @@ struct HistoryFilter: Sendable {
     var picker = false
     var openError: String?
     let demo = ProcessInfo.processInfo.environment["LEANGIT_FIXTURES"]
+    @ObservationIgnored private var badgeJob: Task<Void,Never>?
+    @ObservationIgnored private var badged: ContinuousClock.Instant?
+    @ObservationIgnored private var drawn = false
     init() {
         let paths = demo?.components(separatedBy: ":") ?? UserDefaults.standard.stringArray(forKey: "repositories") ?? []
         tabs = paths.map { Session(path: $0) }
@@ -435,7 +491,31 @@ struct HistoryFilter: Sendable {
         active?.deactivate()
         active = tab
         tab?.activate()
+        refreshBadges()
         if demo == nil { UserDefaults.standard.set(tab?.repo.path, forKey: "lastTab") }
+    }
+    /// The other tabs wait until the first repository has drawn.
+    func firstDrawn() {
+        guard !drawn else { return }
+        drawn = true
+        refreshBadges()
+    }
+    /// Reads the tabs that are not open, one at a time. Nothing polls them.
+    func refreshBadges() {
+        guard drawn, badgeJob == nil, NSApp?.isHidden != true,
+              badged.map({ ContinuousClock.now - $0 > .seconds(15) }) ?? true else { return }
+        badgeJob = Task { [weak self, tabs] in
+            for tab in tabs where !Task.isCancelled {
+                if tab !== self?.active { await tab.working.refreshBadge() }
+            }
+            if Task.isCancelled { return }
+            self?.badged = .now
+            self?.badgeJob = nil
+        }
+    }
+    func cancelBadges() {
+        badgeJob?.cancel()
+        badgeJob = nil
     }
     func remember() {
         if demo == nil { UserDefaults.standard.set(tabs.map { $0.repo.path }, forKey: "repositories") }

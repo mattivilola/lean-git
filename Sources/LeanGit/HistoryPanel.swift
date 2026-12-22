@@ -11,7 +11,7 @@ extension Session {
     }
     func inspect(_ file:Change) {
         guard !reading, let oid = file.status == "D" ? before : after else { return }
-        sheet = .inspect(file.path,oid)
+        present(.inspect(file.path,oid))
     }
 }
 
@@ -161,7 +161,10 @@ struct InspectPanel: View {
     func match(_ fields:[String]) -> Bool { query.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(query) } }
     func open(_ id:String) {
         tab.sheet = nil
-        tab.perform("Loading commit…",{ try $0.lookupCommit(id) }) { tab.select($0) }
+        tab.perform("Loading commit…",{ try $0.lookupCommit(id) }) {
+            tab.changesOpen = false
+            tab.select($0)
+        }
     }
 }
 
