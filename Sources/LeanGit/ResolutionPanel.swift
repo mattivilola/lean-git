@@ -7,6 +7,34 @@ struct ResolutionPanel: View {
     @State private var file:ConflictFile?
     @State private var result = ""
     @State private var base = false
+    @State private var blocks: [ConflictBlock]? = []
+    @State private var index = 0
+    @State private var revision = 0
+    @State private var scanned = -1
+    @State private var controller = ResultEditor()
+    @State private var whole = false
+
+    private func edit(_ value:String) {
+        result = value
+        revision += 1
+    }
+    private var block:ConflictBlock? {
+        guard let blocks, blocks.indices.contains(index) else { return nil }
+        return blocks[index]
+    }
+    private func choose(_ side:ConflictBlock.Choice) {
+        guard scanned == revision, let block, let editor = controller.view,
+              editor.string.utf8.elementsEqual(result.utf8) else { return }
+        editor.window?.makeFirstResponder(editor)
+        editor.breakUndoCoalescing()
+        editor.insertText(block.replacement(side),replacementRange:block.range)
+        editor.breakUndoCoalescing()
+        controller.history.setActionName("Resolve Conflict")
+    }
+    private func jump(_ delta:Int) {
+        index += delta
+        if let block { controller.view?.scrollRangeToVisible(block.range) }
+    }
     @State private var failure:String?
     @State private var working = false
     @State private var confirmAbort = false
@@ -75,6 +103,7 @@ struct ResolutionPanel: View {
                     Spacer()
                     if let file {
                         Button("Save & Stage File") { load(staging:file) }.buttonStyle(.borderedProminent)
+                            .disabled(scanned != revision || blocks?.isEmpty != true)
                     } else if state.backup != nil && state.files.isEmpty {
                         Button("Continue "+(state.action?.rawValue ?? "")) {
                             tab.write("Continuing…") { try $0.finishHistory(state,abort:false) }
@@ -90,6 +119,19 @@ struct ResolutionPanel: View {
         }.padding(18).frame(width:940,height:580).disabled(working)
             .interactiveDismissDisabled(working || modified)
             .onAppear { load() }
+            .task(id:revision) {
+                let text = result
+                let token = revision
+                // Coalesce typing before scanning large files. A pending scan disables staging and choices.
+                if text.utf8.count > 65536 {
+                    do { try await Task.sleep(for:.milliseconds(90)) } catch { return }
+                }
+                let parsed = await Task.detached(priority:.userInitiated) { ConflictBlock.parse(text) }.value
+                guard !Task.isCancelled, token == revision else { return }
+                blocks = parsed
+                index = max(0,min(index,(parsed?.count ?? 0)-1))
+                scanned = token
+            }
             .alert("Abort this operation?",isPresented:$confirmAbort) {
                 Button("Cancel",role:.cancel) {}
                 Button("Abort",role:.destructive) {
@@ -103,35 +145,66 @@ struct ResolutionPanel: View {
             }
     }
     func editor(_ file:ConflictFile,_ rebase:Bool) -> some View {
-        VStack(alignment:.leading) {
+        let left = rebase ? "New base + replayed" : "Current"
+        let right = rebase ? "Commit being replayed" : "Incoming"
+        return VStack(alignment:.leading,spacing:8) {
             HStack {
                 Text(file.path).font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                Toggle("Show base",isOn:$base).disabled(file.base == nil)
+                if block != nil { Toggle("Whole file",isOn:$whole) }
+                Toggle("Show base",isOn:$base).disabled(whole || block == nil ? file.base == nil : block?.ancestor == nil)
             }
-            HStack {
-                if base, let ancestor = file.base { version("Base",ancestor) }
-                else {
-                    version(rebase ? "New base + replayed" : "Current",file.ours)
-                    version(rebase ? "Commit being replayed" : "Incoming",file.theirs)
+            if let block, !whole {
+                HStack {
+                    if base, let ancestor = block.ancestor { version("Base",ancestor,entire:false) }
+                    else {
+                        version(left,block.current,entire:false)
+                        version(right,block.incoming,entire:false)
+                    }
+                }.id(index)
+                HStack {
+                    Button("Previous conflict",systemImage:"chevron.left") { jump(-1) }
+                        .labelStyle(.iconOnly).disabled(index == 0)
+                    Text("\(index+1) of \(blocks?.count ?? 0)").monospacedDigit()
+                    Button("Next conflict",systemImage:"chevron.right") { jump(1) }
+                        .labelStyle(.iconOnly).disabled(index+1 >= (blocks?.count ?? 0))
+                    Spacer()
+                    Button(rebase ? "Use new base" : "Use current") { choose(.current) }
+                    Button(rebase ? "Use replayed" : "Use incoming") { choose(.incoming) }
+                    Button("Use both") { choose(.both) }.help("Insert left, then right")
+                }.disabled(scanned != revision || (base && block.ancestor != nil))
+            } else {
+                HStack {
+                    if base, let ancestor = file.base { version("Base",ancestor) }
+                    else {
+                        version(left,file.ours)
+                        version(right,file.theirs)
+                    }
                 }
             }
             HStack {
                 Text("Result").font(.headline)
-                Text("Edit the working copy below or use a whole version.").foregroundStyle(.secondary)
+                if let blocks {
+                    Text(blocks.isEmpty ? "No markers left. Review before staging." : "\(blocks.count) unresolved")
+                        .foregroundStyle(.secondary)
+                } else { Text("Check incomplete markers in the editor.").foregroundStyle(.orange) }
                 Spacer()
-                Button("Reset to disk") { replace { result = file.working } }
+                Button("Undo",systemImage:"arrow.uturn.backward") { controller.history.undo() }
+                    .disabled(!controller.history.canUndo)
+                Button("Reset to disk") { replace { edit(file.working) } }
             }
-            ResolutionText(text:$result).id(file.path.utf8Data)
+            ResolutionText(text:Binding(get:{ result },set:edit),controller:controller).id(file.path.utf8Data)
                 .border(Color.secondary.opacity(0.2))
         }
     }
-    func version(_ title:String,_ content:String?) -> some View {
+    func version(_ title:String,_ content:String?,entire:Bool = true) -> some View {
         VStack(alignment:.leading) {
             HStack {
                 Text(title).fontWeight(.medium)
                 Spacer()
-                Button("Use entire file") { if let content { replace { result = content } } }.disabled(content == nil)
+                if entire {
+                    Button("Use entire file") { if let content { replace { edit(content) } } }.disabled(content == nil)
+                } else if content?.isEmpty == true { Text("Empty side").foregroundStyle(.secondary) }
             }
             ScrollView([.vertical,.horizontal]) {
                 Text(verbatim:content ?? "File absent").font(.system(size:12,design:.monospaced)).textSelection(.enabled).padding(6)
@@ -153,14 +226,18 @@ struct ResolutionPanel: View {
                 }.value
                 state = current
                 file = nil
-                result = ""
+                controller.history.removeAllActions()
+                index = 0
+                whole = false
+                blocks = []
+                edit("")
                 base = false
                 guard let path = name ?? current.files.first else { return }
                 let loaded = try await Task.detached(priority:.userInitiated) { [repo=tab.repo] in
                     try repo.conflict(path,state:current)
                 }.value
                 file = loaded
-                result = loaded.working
+                edit(loaded.working)
             } catch { failure = error.localizedDescription }
         }
     }
@@ -171,19 +248,28 @@ private extension String {
 }
 
 // Keep code literal. AppKit's prose substitutions can otherwise change quotes and dashes.
+@MainActor private final class ResultEditor {
+    weak var view:NSTextView?
+    let history = UndoManager()
+}
+
 private struct ResolutionText: NSViewRepresentable {
     @Binding var text:String
+    let controller:ResultEditor
     @MainActor final class Coordinator:NSObject,NSTextViewDelegate {
         var binding:Binding<String>
-        init(_ value:Binding<String>) { binding = value }
+        let history:UndoManager
+        init(_ value:Binding<String>,_ history:UndoManager) { binding = value; self.history = history }
+        func undoManager(for view:NSTextView) -> UndoManager? { history }
         func textDidChange(_ notification:Notification) {
             if let editor = notification.object as? NSTextView { binding.wrappedValue = editor.string }
         }
     }
-    func makeCoordinator() -> Coordinator { Coordinator($text) }
+    func makeCoordinator() -> Coordinator { Coordinator($text,controller.history) }
     func makeNSView(context:Context) -> NSScrollView {
         let view = NSTextView.scrollableTextView()
         guard let editor = view.documentView as? NSTextView else { return view }
+        controller.view = editor
         editor.isRichText = false
         editor.importsGraphics = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
@@ -203,6 +289,6 @@ private struct ResolutionText: NSViewRepresentable {
         context.coordinator.binding = $text
         guard let editor = view.documentView as? NSTextView, !editor.string.utf8.elementsEqual(text.utf8) else { return }
         editor.string = text
-        editor.undoManager?.removeAllActions(withTarget:editor)
+        controller.history.removeAllActions()
     }
 }
