@@ -11,7 +11,7 @@ Lean Git uses a cobalt enclosure, dark navy screen and phosphor-blue branch glyp
 | App icon master | [1024 px PNG](crt-family/lean-git/app-icon-1024.png) |
 | Wordmarks | [Light surface](crt-family/lean-git/wordmark-on-light.svg) and [dark surface](crt-family/lean-git/wordmark-on-dark.svg), plus transparent @2x PNGs |
 | Web | [Logo](crt-family/lean-git/logo-mark.svg), [favicon](crt-family/lean-git/favicon.ico), [touch icon](crt-family/lean-git/apple-touch-icon.png) and size exports |
-| App screenshots | [History](screenshots/history.png), [branch review](screenshots/review.png), [file diff](screenshots/diff.png) |
+| App screenshots | [History](screenshots/history.png), [branch review](screenshots/review.png), [file diff](screenshots/diff.png) and [staged changes](screenshots/changes.png) |
 
 ## Production notes
 

@@ -1,9 +1,9 @@
-Lean Git 0.2.0 is the first public preview for Apple silicon Macs running macOS 26 or later. Install Git with Xcode or Command Line Tools, download LeanGit.zip and move Lean Git to Applications.
+Lean Git 0.3.0 adds everyday Git workflows for Apple silicon Macs running macOS 26 or later.
 
-- Review committed changes across repositories and linked worktrees.
-- Drag one local branch onto another to preview a merge. Confirm Merge & Push to publish a two-parent merge commit.
-- Save staged, unstaged and untracked changes with their original branch and restore them on return.
-- See 24-hour commit activity, memory footprint and CPU in the compact status bar.
-- Receive signed updates through Sparkle.
+- Group local and remote branches into folders. Search closed folders or pick a source and destination by name.
+- Review working files, stage or unstage files and text hunks, inspect the staged patch and commit.
+- Create a branch, save changes in a branch-local stash and restore from Recovery.
+- Fetch, preview a push or pull, and fast-forward a clean checkout. Divergence stops for review.
+- Read Git metadata in fewer calls, build branch pickers on demand and pause repository refreshes when hidden.
 
-Use trusted repositories and pause other writers during a switch. Conflicts and divergent destinations require manual reconciliation. Recovery copies remain in local Git storage. See the README for limitations.
+Open trusted checkouts and pause concurrent writers during changes. Keep Git available for conflicts, rebases, unsupported files and initial commits. Recovery copies remain in local Git storage. See the README for limits and shortcuts.

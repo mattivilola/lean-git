@@ -20,6 +20,10 @@ Requires Apple silicon, macOS 26 or later and Git from Xcode or Command Line Too
 
 This is an early preview. Start with a trusted checkout. Hooks, filters and credential helpers can run during Git operations. Keep other writers paused when switching a busy checkout.
 
+## Navigate large repositories
+
+Local and remote branches use collapsible folders. For example, `feature/editor/selection` appears under **feature → editor**. Each remote has its own folder. The sidebar remembers expanded folders per checkout and reveals the current branch on open. Filter by any part of the full branch name to search inside closed folders. Use the searchable source and destination pickers to compare branches without opening the whole tree.
+
 ## Review and merge
 
 1. Open one or more local repositories with **⌘O**. Switch tabs with **⌘1–9** or **⌘P**. Click a branch to reveal its latest commit without switching branches.
@@ -28,6 +32,24 @@ This is an early preview. Start with a trusted checkout. Hooks, filters and cred
 4. Confirm **Merge & Push**. For example, dragging `staging` onto `master` creates a two-parent merge commit even when a fast-forward is possible. Only the resulting master commit is pushed. Staging and its local edits stay in place.
 
 ![Committed file diff in Lean Git](brand/marketing/screenshots/diff.png)
+
+## Everyday work
+
+| Action | Shortcut | What happens |
+|---|---|---|
+| Changes & Commit | ⇧⌘G | Open staged and unstaged files, including untracked files |
+| New Branch | ⇧⌘B | Create a local branch at the current commit without switching |
+| Fetch | ⇧⌘F | Refresh remote-tracking branches without pruning |
+| Pull or Push | ⇧⌘S | Review the destination, exact tip IDs and incoming or outgoing commits |
+| Refresh | ⌘R | Read local history and branches again |
+
+Select a file to inspect it. Stage or unstage the file, or choose a hunk from the patch. **Review Staged** shows what goes into the next commit. Type a message and choose **Commit Staged**. A failed hook leaves your draft in the current session. Reload the panel after editing files or changing the index elsewhere. Pause other writers while staging and committing.
+
+![Staged patch, unstaged file and commit message in the Changes panel](brand/marketing/screenshots/changes.png)
+
+Use **Stash changes** to save work locally, including untracked files. Choose **Recovery → Restore Here** on the original branch with a clean checkout. Stashes and recovery refs remain available in Git.
+
+Sync uses a same-name upstream or proposes origin for a new branch. Review before publishing. Pull only fast-forwards a clean checkout. Divergent tips require manual reconciliation. Never retry a push with an uncertain outcome until you have fetched and reviewed the remote.
 
 ## Check activity and resource use
 
@@ -43,9 +65,10 @@ A save creates persistent local Git objects and a stash. Read [how recovery work
 
 ## Scope of this preview
 
-- The destination needs a same-name upstream and matching local and remote tips. Conflicts, divergent histories and a target owned by another checkout require manual resolution.
+- Merge & Push needs a same-name upstream and matching local and remote tips. Conflicts, divergent histories and a target owned by another checkout require manual resolution.
 - The graph starts with 300 rows and expands on demand to 10,000. Search covers loaded history. Merge commit details use the first parent. Renames appear as removal and addition.
-- Diffs show committed changes only, with a 2 MiB preview limit per file and clipping above 8 KiB per line. Staging, editing commits, rebasing and resolving conflicts still require another tool.
+- History previews are limited to 2 MiB per file and clip lines over 8 KiB. Changes supports existing local branches with commits, up to 2 MiB per file and a 4 MiB staged patch. Partial staging is for ordinary text edits with up to 500 hunks. Renames appear as separate files. Use Git for large or unusual changes, submodules, LFS, resolving conflicts, rewriting history and creating the initial commit.
+- Lean Git checks for changes before writes. Other programs can still race with Git. Inspect the result after hooks run or if any operation is interrupted.
 - Lean Git has no analytics. Update checks contact GitHub. Repository operations use your configured remotes.
 
 ## Build and test
@@ -60,6 +83,8 @@ Use Swift 6.2+, the macOS 26+ SDK, Git and Python 3.10+. SwiftPM resolves the pi
 | `make test` | Run release-mode tests in disposable repositories |
 | `make capture` | Capture the fixture window in light and dark and report local timings |
 | `make benchmark` | Measure the optimized Git reader |
+
+To measure a trusted local checkout without capturing screens, build the development app and run `python3 script/profile.py /path/to/checkout 300`. This opens it three times. The final launch samples app-only CPU for 30 seconds, then hides the app for five minutes. Aggregate results stay in the ignored build directory. See the [daily trial guide](docs/daily-trial.md).
 
 See the [distribution guide](docs/releasing.md), [brand artwork](brand/marketing/README.md) and [measurement notes](Benchmarks/RESULTS.md). Please include reproducible steps and Git and macOS versions in bug reports. Remove private repository content, credentials and identifying paths.
 
