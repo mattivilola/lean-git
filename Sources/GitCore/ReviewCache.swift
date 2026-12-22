@@ -9,7 +9,9 @@ import Foundation
     private let patches = NSCache<NSString,Diff>()
 
     public init() {
+        lists.countLimit = 512
         lists.totalCostLimit = 50_000
+        patches.countLimit = 128
         patches.totalCostLimit = 8 << 20
     }
     public func files(_ repo:Repository,_ before:String?,_ after:String) -> [Change]? {
@@ -22,7 +24,7 @@ import Foundation
         patches.object(forKey:key(repo,before,after,file))?.value
     }
     public func store(patch:Patch,_ repo:Repository,_ before:String?,_ after:String,_ file:String) {
-        let cost = patch.lines.reduce(0) { $0 + $1.utf8.count }
+        let cost = max(1,patch.cacheCost)
         guard cost <= 1 << 20 else { return }
         patches.setObject(Diff(patch),forKey:key(repo,before,after,file),cost:cost)
     }

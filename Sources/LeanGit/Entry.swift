@@ -436,7 +436,7 @@ struct Details: View {
             Divider()
             HStack {
                 Text("Changed files").fontWeight(.semibold)
-                Text("\(tab.changes.count)").foregroundStyle(.secondary)
+                Text(tab.reading ? "…" : String(tab.changes.count)).foregroundStyle(.secondary)
                 Spacer()
                 if tab.reading { DelayedProgress().controlSize(.small) }
             }.padding(.horizontal,15).frame(height:40)

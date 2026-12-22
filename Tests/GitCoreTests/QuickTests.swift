@@ -116,3 +116,13 @@ private func numbered(_ patch:Patch) -> [String] {
     #expect(cache.files(one,nil,"after") == nil)
     #expect(cache.patch(one,"before","after","a") == nil)
 }
+
+@MainActor @Test func patchCacheAccountsForLineStorage() {
+    let patch = Patch("a\r\n🌱\n"+String(repeating:"\n",count:40_000))
+    #expect(patch.maxLineBytes == 4)
+    #expect(patch.cacheCost > 1 << 20)
+    let cache = ReviewCache(), repo = Repository("/tmp/line-storage")
+    cache.store(patch:patch,repo,nil,"tip","lines")
+    #expect(cache.patch(repo,nil,"tip","lines") == nil)
+    #expect(Patch(String(repeating:"a",count:9000)).maxLineBytes == 8192+" … [line clipped]".utf8.count)
+}

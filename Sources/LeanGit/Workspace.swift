@@ -206,7 +206,11 @@ struct HistoryFilter: Sendable {
                 if afterWrite {
                     afterWrite = false
                     source = result.current.branch ?? ""
-                    if let tip = result.commits.first(where: { $0.id == result.current.oid }) { select(tip) }
+                    if let tip = result.commits.first(where: { $0.id == result.current.oid }) {
+                        // A new tip after a write must never appear to contain the previous commit's files.
+                        changes = []
+                        select(tip)
+                    }
                 }
                 if let comparison { stale = comparison.outdated(in: result.refs) }
                 if snapshot == nil {

@@ -80,7 +80,7 @@ struct Rows: NSViewRepresentable {
                 table.rowHeight = diff ? 21 : 29
                 view.hasHorizontalScroller = diff
                 table.columnAutoresizingStyle = diff ? .noColumnAutoresizing : .lastColumnOnlyAutoresizingStyle
-                let length = diff ? next.lines.lines.lazy.map { $0.utf8.count }.max() ?? 0 : 0
+                let length = diff ? next.lines.maxLineBytes : 0
                 table.tableColumns.first?.width = diff ? max(1200,view.bounds.width,CGFloat(length)*9+114) : view.bounds.width
                 indexes = diff ? [] : next.matches ?? Array(next.snapshot.commits.indices)
                 table.reloadData()

@@ -13,8 +13,12 @@ struct ChangesPanel: View {
     @State private var showStash = false
     @State private var loading = false
     private var blocked: Bool { loading || tab.busy != nil }
-    private var patch: Patch { reviewing ? staged : selected?.patch ?? Patch() }
-    private var noPatch: Bool { (reviewing ? copy?.stagedPatch : selected?.diff)?.isEmpty != false }
+    // A visible preview is not permission to commit. Only Review Staged arms the shortcut.
+    private var showingStaged: Bool {
+        reviewing || (selected == nil && copy?.stagedPatch.isEmpty == false && copy?.conflicts == false && failure == nil)
+    }
+    private var patch: Patch { showingStaged ? staged : selected?.patch ?? Patch() }
+    private var noPatch: Bool { (showingStaged ? copy?.stagedPatch : selected?.diff)?.isEmpty != false }
 
     var body: some View {
         VStack(spacing:0) {
@@ -59,7 +63,7 @@ struct ChangesPanel: View {
                 Divider()
                 VStack(spacing:0) {
                     HStack {
-                        Text(reviewing ? "Staged changes" : selected?.edit.path ?? "Select a file")
+                        Text(reviewing ? "Staged changes · Ready to commit" : showingStaged ? "Staged changes" : selected?.edit.path ?? "Select a file")
                             .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         if let selected, !reviewing, let copy, !copy.conflicts {
@@ -157,7 +161,7 @@ struct ChangesPanel: View {
             copy = result
             staged = value.2
             selected = nil
-            reviewing = !result.stagedPatch.isEmpty && !result.conflicts
+            reviewing = false
         }
     }
     func stage(_ copy:WorkingCopy,_ preview:EditPreview,_ hunk:Int?,line:Int? = nil) {
@@ -197,7 +201,7 @@ private struct CommitBar: View {
             TextField("Commit message",text:$tab.draft,axis:.vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(2...5).disabled(blocked)
             // ⌘↩ reviews first and commits on the second press.
-            Button("Review Staged") { reviewing = true }.disabled(blocked || copy?.stagedPatch.isEmpty != false)
+            Button("Review Staged") { reviewing = true }.disabled(blocked || reviewing || copy?.conflicts != false || copy?.stagedPatch.isEmpty != false)
                 .keyboardShortcut(reviewing ? nil : KeyboardShortcut(.return,modifiers:.command))
                 .help("Review staged changes ⌘↩")
             Button("Commit Staged") {
