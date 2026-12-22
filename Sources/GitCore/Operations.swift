@@ -31,6 +31,7 @@ struct OperationStore {
         return try JSONDecoder().decode(T.self,from:Data(contentsOf:path))
     }
     func locked<T>(_ action: () throws -> T) throws -> T {
+        try requireState(ProcessInfo.processInfo.environment["LEANGIT_PROFILE"] == nil,"Read-only profile session.")
         try FileManager.default.createDirectory(at:checkout, withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let fd = open(directory.appending(path:"lock").path,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0o600)
         try requireState(fd >= 0,"Cannot lock the operation journal.")
