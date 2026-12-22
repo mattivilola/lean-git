@@ -26,6 +26,16 @@ Drag a repository tab to the left or right half of another tab to insert it befo
 
 Local and remote branches use collapsible folders. For example, `feature/editor/selection` appears under **feature → editor**. Each remote has its own folder. The sidebar remembers expanded folders per checkout and reveals the current branch on open. Filter by any part of the full branch name to search inside closed folders. Use the searchable source and destination pickers to compare branches without opening the whole tree.
 
+## Agent review inbox
+
+Open **Review inbox** (⇧⌘I) in a repository and check **Review into**. The inbox lists unmerged branches by most recent commit, even outside the loaded graph. **Agents** includes `agent/`, `agents/`, `co/`, `codex/`, `claude/` and branches checked out in other linked worktrees. Choose **All branches** for other naming conventions. Type part of a branch name or its latest commit subject to narrow the list.
+
+Select a branch to see the incoming commits and combined changes. Opening it leaves it unread. Choose **Mark reviewed** when you are done, then **Inbox** to review the next branch. A different source tip appears as **Updated**, including after a rebase. **Include reviewed** shows completed reviews and lets you reopen one to **Mark unread**. The last 1,024 marks are local to this checkout and Mac, keyed by source and destination branch names. Advancing the destination alone keeps the mark. Review is independent of merge and push.
+
+The inbox uses local branches and remote-tracking refs. Fetch first if needed. Matching local and remote tips with the same branch name appear once. A branch disappears when Git can reach its tip from the destination. Squash merges may still appear.
+
+![Agent review inbox in a disposable workspace](brand/marketing/screenshots/inbox.png)
+
 ## Review and merge
 
 1. Open one or more local repositories with **⌘O**. Switch tabs with **⌘1–9** or **⌘P**. Click a branch to reveal its latest commit without switching branches.
@@ -45,7 +55,7 @@ Right-click another branch to merge it locally into your current branch or rebas
 
 ![Ordering three commits before a local rebase](brand/marketing/screenshots/rebase.png)
 
-For a paused operation, choose **Repository → Resolve & Continue**. Use the arrows to move between conflict blocks. Choose **Use current**, **Use incoming** or **Use both** (left then right). **Undo** reverses an edit before staging. Check the editable result, then choose **Save & Stage File**. **Whole file** lets you replace the entire result, including automatically merged changes. During a rebase, the left side is the new base plus work already replayed. The right side is the commit being replayed. Review the index before continuing. Abort can discard manual edits. Read the [recovery guide](docs/recovery.md) first.
+For a paused operation, choose **Repository → Resolve & Continue**. The sides scroll together. Highlighted spans show differing text and the result highlights the active block. Move between blocks with the arrows or **⌥⌘↑** and **⌥⌘↓**. Choose **Use current**, **Use incoming** or **Use both** (left then right) with **⌥⌘1**, **⌥⌘2** or **⌥⌘3**. **Undo** reverses an edit before staging. Check the editable result, then choose **Save & Stage File**. **Whole file** lets you replace the entire result, including automatically merged changes. During a rebase, the left side is the new base plus work already replayed. The right side is the commit being replayed. Review the index before continuing. Abort can discard manual edits. Read the [recovery guide](docs/recovery.md) first.
 
 ![Comparing versions during an externally started merge](brand/marketing/screenshots/resolution.png)
 
@@ -53,6 +63,7 @@ For a paused operation, choose **Repository → Resolve & Continue**. Use the ar
 
 | Action | Shortcut | What happens |
 |---|---|---|
+| Review inbox | ⇧⌘I | Find unmerged agent work for the selected destination |
 | Changes & Commit | ⇧⌘G | Show staged and unstaged files, including untracked files, in the main window |
 | New Branch | ⇧⌘B | Create a local branch at the current commit without switching |
 | Fetch | ⇧⌘F | Refresh remote-tracking branches without pruning |
@@ -107,7 +118,7 @@ Use Swift 6.2+, the macOS 26+ SDK, Git and Python 3.10+. SwiftPM resolves the pi
 | `make capture` | Capture the fixture window in light and dark and report local timings |
 | `make benchmark` | Measure the optimized Git reader |
 
-To measure a trusted local checkout without capturing screens, build the development app and run `python3 script/profile.py /path/to/checkout 300`. This opens it three times. The final launch samples app-only CPU for 30 seconds, then hides the app for five minutes. Aggregate results stay in the ignored build directory. See the [daily trial guide](docs/daily-trial.md).
+To measure a trusted local checkout without capturing screens, build the development app and run `python3 script/profile.py /path/to/checkout 300`. This opens it three times. Add a final launch count from 1 to 20 to change the number of runs. The report separates the start of repository reads, graph readiness, main-thread delivery, the first visible table and the first file list. The final launch samples app-only CPU for 30 seconds, then hides the app for five minutes. Aggregate results stay in the ignored build directory. See the [daily trial guide](docs/daily-trial.md).
 
 See the [distribution guide](docs/releasing.md), [brand artwork](brand/marketing/README.md) and [measurement notes](Benchmarks/RESULTS.md). Please include reproducible steps and Git and macOS versions in bug reports. Remove private repository content, credentials and identifying paths.
 

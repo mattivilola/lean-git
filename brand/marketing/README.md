@@ -11,7 +11,7 @@ Lean Git uses a cobalt enclosure, dark navy screen and phosphor-blue branch glyp
 | App icon master | [1024 px PNG](crt-family/lean-git/app-icon-1024.png) |
 | Wordmarks | [Light surface](crt-family/lean-git/wordmark-on-light.svg) and [dark surface](crt-family/lean-git/wordmark-on-dark.svg), plus transparent @2x PNGs |
 | Web | [Logo](crt-family/lean-git/logo-mark.svg), [favicon](crt-family/lean-git/favicon.ico), [touch icon](crt-family/lean-git/apple-touch-icon.png) and size exports |
-| App screenshots | [History](screenshots/history.png), [branch review](screenshots/review.png), [file diff](screenshots/diff.png) and [staged changes](screenshots/changes.png) |
+| App screenshots | [History](screenshots/history.png), [review inbox](screenshots/inbox.png), [branch review](screenshots/review.png), [file diff](screenshots/diff.png) and [staged changes](screenshots/changes.png) |
 
 ## Production notes
 
@@ -21,4 +21,4 @@ The outlined lettering follows the Lean Term Core Text recipe at 32 points with 
 
 Run `python3 brand/marketing/export.py` from the project root to regenerate the checked-in sizes, self-contained SVGs, ICNS and SHA-256 manifest. This requires ImageMagick. An ordinary Swift build uses the checked-in ICNS only. The screenshots use local synthetic repositories and can be recreated with `./script/build_and_run.sh --capture`. Review captures before replacing any marketing screenshots.
 
-Use [leangit.com](https://leangit.com) as the destination for X posts. Use only synthetic repository captures. The 0.5.0 gallery shows the incoming commit list, in-window staging and per-block conflict choices. The conflict example starts from an externally initiated merge.
+Use [leangit.com](https://leangit.com) as the destination for X posts. Use only synthetic repository captures. The 0.6.0 gallery shows the agent inbox, incoming commit list, in-window staging and aligned conflict choices. The conflict example starts from an externally initiated merge.

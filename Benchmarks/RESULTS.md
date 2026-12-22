@@ -2,6 +2,21 @@
 
 Apple silicon, macOS 27.2.1, Swift 6.4 and Rust 1.98.1. Local development machine under variable load. These are engineering checks. Do not publish them as comparisons with other apps.
 
+## 0.6.0 · seven synthetic repositories
+
+One optimized development run of `make capture` with the same seven local repositories, 335 commits each. Updates were off and the status bar was visible. Launch starts at workspace initialization and excludes process startup. A warm switch ends at the correct cached table, before background revalidation. Memory and CPU describe the app process only. CPU is a percentage of one core.
+
+```text
+Workspace init to first files (100ms sampling): 694.4 ms
+Single loaded repo after captures: 76.7 MB
+Table scroll and display calls: n=75 median 0.67 p95 0.92 max 1.44 ms
+Warm switches to correct populated table: n=30 median 52.88 p95 65.83 max 84.03 ms
+Seven tabs after switches: 81.9 MB
+30 second foreground quiet sample (app only): 0.059%
+```
+
+This sample reached the first file list earlier than the 0.5.0 sample. The seven-tab footprint was 10.0 MB higher and the warm-switch p95 was 1.69 ms longer. A prior 0.6.0 development run recorded 790.0 ms to the first files, 54.99 ms median warm switches, 66.60 ms p95 and 77.5 MB. Results vary with load. Use repeated launches for a startup comparison. The first file read now overlaps window setup, and the initial activation no longer requests a second repository refresh. Opening the inbox uses one Git reachability query and one destination check regardless of the number of branches.
+
 ## 0.5.0 · seven synthetic repositories
 
 One optimized development run of `make capture` with 335 sample commits in each repository, updates off and the status bar on. Timing starts at workspace initialization and excludes process startup. A warm switch ends when the correct cached table appears, before background revalidation. Memory and CPU describe the app process only, excluding Git subprocesses. CPU is a percentage of one core. Load varies and a short quiet interval cannot predict battery life.
