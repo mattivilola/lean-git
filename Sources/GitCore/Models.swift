@@ -72,7 +72,9 @@ public struct Snapshot: Sendable {
     public let branches, tags: [Reference]
     public let localCount: Int
     public let labels: [String: [Reference]]
-    init(current: Checkout, trees: [Checkout], refs: [Reference], commits: [Commit]) {
+    let requested:Int
+    init(current: Checkout, trees: [Checkout], refs: [Reference], commits: [Commit], requested:Int = 300) {
+        self.requested = requested
         self.current = current
         self.trees = trees
         self.refs = refs

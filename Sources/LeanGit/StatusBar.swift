@@ -38,6 +38,7 @@ private struct Meter: NSViewRepresentable {
                     do { try await Task.sleep(for:.seconds(5),tolerance:.seconds(1)) }
                     catch { return }
                     guard let self else { return }
+                    guard !NSApp.isHidden else { continue }
                     let sample = ProcessSample()
                     update(memory, sample.memory.map { String(format:"%.1f MB",$0) } ?? "— MB")
                     update(cpu, sample.usage(since:last).map { String(format:"%.2f%% CPU",$0) } ?? "— CPU")

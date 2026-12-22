@@ -116,13 +116,17 @@ public struct Repository: Hashable, Sendable {
         Array(Set(try directories().prefix(2))).sorted()
     }
 
-    public func workspace(count:Int) throws -> (Snapshot,Integration?,[BranchSave],[String]) {
+    public func workspace(count:Int, cached:Snapshot? = nil) async throws -> (Snapshot,Integration?,[BranchSave],[String],Bool) {
+        async let branches = refs()
+        async let checkouts = worktrees()
         let paths = try directories()
         let store = try OperationStore(self,paths:paths)
         let root = Repository(paths[2])
         try requireState(root == self,"Open the root of the checkout.")
-        return (try snapshotAtRoot(count:count), try pendingIntegration(store), try savedBranches(store),
-                Array(Set(paths.prefix(2))).sorted())
+        return (try await snapshotAtRoot(count:count,cached:cached,trees:checkouts,refs:branches), try pendingIntegration(store), try savedBranches(store),
+                Array(Set(paths.prefix(2))).sorted(),["rebase-merge","rebase-apply","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD"].contains {
+                    FileManager.default.fileExists(atPath:paths[0]+"/"+$0)
+                })
     }
 
     public func refs() throws -> [Reference] {
@@ -147,23 +151,25 @@ public struct Repository: Hashable, Sendable {
     }
 
     public func snapshot(count: Int = 300) throws -> Snapshot {
-        try root().snapshotAtRoot(count:count)
+        let root = try root()
+        return try root.snapshotAtRoot(count:count,trees:root.worktrees(),refs:root.refs())
     }
 
-    private func snapshotAtRoot(count:Int) throws -> Snapshot {
+    private func snapshotAtRoot(count:Int, cached:Snapshot? = nil, trees:[Checkout], refs:[Reference]) throws -> Snapshot {
         let root = self
-        let trees = try root.worktrees()
         guard let current = trees.first(where: { Repository($0.path) == root }) else {
             throw GitFailure("Choose a local working checkout.")
         }
-        let refs = try root.refs()
+        // Avoid another log walk and graph layout when returning to an unchanged tab.
+        if let cached, cached.requested == count, cached.current == current,
+           cached.refs == refs, cached.trees == trees { return cached }
         var tips = ["--branches","--tags","--remotes"]
         if !current.oid.isEmpty && current.oid.contains(where: { $0 != "0" }) { tips.append(current.oid) }
         let commits = try root.history(tips: tips, count: count)
-        return Snapshot(current: current, trees: trees, refs: refs, commits: commits)
+        return Snapshot(current: current, trees: trees, refs: refs, commits: commits, requested: count)
     }
 
-    private func history(tips: [String], count: Int) throws -> [Commit] {
+    func history(tips: [String], count: Int) throws -> [Commit] {
         let data = try run(["log","--no-show-signature","--no-notes","--no-decorate","--topo-order",
                             "--format=%H%x00%P%x00%an%x00%at%x00%s","-z","-n",String(count)] + tips + ["--"])
         return try Commit.parse(data)

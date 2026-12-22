@@ -34,7 +34,7 @@ struct ChangesPanel: View {
                 Text(failure).foregroundStyle(.orange).frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             if let copy, copy.conflicts {
-                Text("Resolve the listed conflicts in your editor and finish the operation in Git. Reload to continue.")
+                Text("Close this panel and choose Repository → Resolve & Continue to review the conflicts.")
                     .frame(maxWidth:.infinity,alignment:.leading).padding(10).background(.orange.opacity(0.15))
             }
             HStack(spacing:0) {

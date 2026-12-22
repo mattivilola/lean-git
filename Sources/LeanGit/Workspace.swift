@@ -6,12 +6,25 @@ import SwiftUI
 private final class Watch {
     var stream: FSEventStreamRef?
     let changed: @Sendable () -> Void
+    let roots:[String]
+    private func receive(_ count:Int,_ paths:UnsafeMutableRawPointer,_ flags:UnsafePointer<FSEventStreamEventFlags>) {
+        let names = paths.assumingMemoryBound(to:UnsafePointer<CChar>.self)
+        for i in 0..<count {
+            let event = String(cString:names[i])
+            if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged) != 0 ||
+               !roots.contains(where:{ event.hasPrefix($0+"/objects/") || event.hasPrefix($0+"/logs/") }) {
+                changed()
+                return
+            }
+        }
+    }
     init(_ paths: [String], changed: @escaping @Sendable () -> Void) {
         self.changed = changed
+        roots = paths
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
-        stream = FSEventStreamCreate(nil, { _, opaque, _, _, _, _ in
-            if let opaque { Unmanaged<Watch>.fromOpaque(opaque).takeUnretainedValue().changed() }
+        stream = FSEventStreamCreate(nil, { _, opaque, count, paths, flags, _ in
+            if let opaque { Unmanaged<Watch>.fromOpaque(opaque).takeUnretainedValue().receive(count,paths,flags) }
         }, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.12,
             FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot))
         if let stream {
@@ -49,6 +62,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     var saves: [BranchSave] = []
     var integration: Integration?
     var afterWrite = false
+    var paused = false
     var selection: Commit?
     var source = ""
     var destination = ""
@@ -108,6 +122,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     var after: String? { comparison?.source.oid ?? selection?.id }
 
     func activate() {
+        guard !active else { return }
         active = true
         refresh()
     }
@@ -119,15 +134,22 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
         refreshAgain = false
         loading = false
     }
-    func refresh() {
-        guard active else { return }
+    func refresh(force:Bool = false) {
+        guard active, NSApp?.isHidden != true else { return }
         if loading { refreshAgain = true; return }
         loading = true
         refreshes += 1
-        let count = limit
-        refreshJob = Task { [weak self, repo] in
+        let count = limit, cached = force ? nil : snapshot
+        // Start Git reads immediately, even while AppKit is still constructing the first window.
+        let worker = Task.detached(priority:.userInitiated) { [repo] in
+            try await repo.workspace(count:count,cached:cached)
+        }
+        refreshJob = Task { [weak self] in
             do {
-                let (result, pending, branchSaves, paths) = try await read { try repo.workspace(count:count) }
+                let (result, pending, branchSaves, paths, inProgress) = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+                try Task.checkCancellation()
                 guard let self else { return }
                 if watch == nil || watched != paths {
                     watched = paths
@@ -142,6 +164,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
                         }
                     }
                 }
+                if paused != inProgress { paused = inProgress }
                 if integration != nil || pending != nil { integration = pending }
                 if !saves.isEmpty || !branchSaves.isEmpty { saves = branchSaves }
                 if snapshot?.current.branch != result.current.branch {

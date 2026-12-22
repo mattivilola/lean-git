@@ -14,7 +14,7 @@ import GitCore
                 .preferredColorScheme(work.captureScheme)
                 .tint(LeanBrand.accent)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    if work.active?.snapshot != nil && work.active?.loading == false { work.active?.refresh() }
+                    if !NSApp.isHidden && work.active?.snapshot != nil && work.active?.loading == false { work.active?.refresh() }
                 }
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)) { _ in
                     work.active?.deactivate()
@@ -27,9 +27,13 @@ import GitCore
                 }
                 .task {
                     delegate.workspace = work
-                    updates.start()
                     if ProcessInfo.processInfo.environment["LEANGIT_PROFILE"] != nil { await profileCheckout(work) }
-                    else { await captureIfRequested(work) }
+                    else {
+                        await captureIfRequested(work)
+                        // Let the first repository draw before configuring the network updater.
+                        try? await Task.sleep(for:.milliseconds(800))
+                        if !Task.isCancelled { updates.start() }
+                    }
                 }
         }
         .defaultSize(width: 1380,height: 840)
@@ -49,6 +53,11 @@ import GitCore
                     .keyboardShortcut("w",modifiers:[.command,.shift])
             }
             CommandMenu("Repository") {
+                Button("Resolve & Continue…") { work.active?.sheet = .resolution }
+                    .keyboardShortcut("r",modifiers:[.command,.shift])
+                    .disabled(work.active == nil || work.active?.busy != nil)
+                if let tab = work.active { LocalMenu(tab:tab) }
+                Divider()
                 Button("Changes and Commit…") { work.active?.sheet = .changes }
                     .keyboardShortcut("g",modifiers:[.command,.shift])
                     .disabled(work.active?.currentBranch == nil || work.active?.busy != nil)
@@ -66,7 +75,7 @@ import GitCore
             CommandMenu("Review") {
                 Toggle("Show Status Bar", isOn:$showStatusBar)
                 Divider()
-                Button("Refresh") { work.active?.refresh() }.keyboardShortcut("r")
+                Button("Refresh") { work.active?.refresh(force:true) }.keyboardShortcut("r")
                 Button("Compare Branches") { work.active?.compare() }.keyboardShortcut("k").disabled(work.active?.canCompare != true)
                 Button("Preview Merge & Push…") {
                     if let tab = work.active, let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
@@ -141,7 +150,7 @@ struct WorkspaceView: View {
                     }.disabled(tab.busy != nil)
                 }
                 if work.active?.loading == true { ProgressView().controlSize(.small) }
-                Button("Refresh",systemImage:"arrow.clockwise") { work.active?.refresh() }
+                Button("Refresh",systemImage:"arrow.clockwise") { work.active?.refresh(force:true) }
                 Button("Switch repository",systemImage:"magnifyingglass") { work.picker = true }
                 Button("Toggle inspector",systemImage:"sidebar.right") { inspector.toggle() }
             }
@@ -192,10 +201,15 @@ struct Sidebar: View {
                 }.listStyle(.sidebar)
             } else { Spacer() }
             Divider()
+            if tab.paused {
+                Button("Resolve & Continue…") { tab.sheet = .resolution }
+                    .buttonStyle(.borderedProminent).padding(10).disabled(tab.busy != nil)
+            } else {
             Button { tab.sheet = .changes } label: {
                 Label("Changes & Commit",systemImage:"square.and.pencil")
                     .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain).padding(12).disabled(tab.busy != nil || tab.currentBranch == nil)
+            }
         }.background(.background.secondary)
     }
     func title(_ name:String,_ count:Int) -> some View {
@@ -259,8 +273,12 @@ struct Sidebar: View {
                         if ref.local && !current {
                             Button("Switch to "+ref.short+"…") { tab.requestSwitch(ref) }
                         }
+                        if !current, !ref.tag, let owner = tab.currentBranch {
+                            Button("Rebase "+owner.short+" onto "+ref.short+"…") { tab.previewHistory(.rebase,target:ref) }
+                            Button("Merge "+ref.short+" into "+owner.short+" locally…") { tab.previewHistory(.merge,target:ref) }
+                        }
                         if ref.local, let to = tab.targetRef, to.local, to != ref {
-                            Button("Merge into "+to.short+"…") { tab.mergePreview(ref,to) }
+                            Button("Merge & Push into "+to.short+"…") { tab.mergePreview(ref,to) }
                         }
                     }
                     .draggable(tab.id.uuidString+"|"+ref.name)
@@ -281,6 +299,12 @@ struct History: View {
                 Image(systemName:"arrow.right").foregroundStyle(.secondary)
                 branchMenu(tab.targetRef,placeholder:"Destination",choice:$tab.destination)
                 Spacer(minLength:0)
+                Menu {
+                    LocalMenu(tab:tab)
+                    Divider()
+                    Button("Resolve & Continue…") { tab.sheet = .resolution }
+                } label: { Image(systemName:"ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize().help("Local history actions").disabled(tab.busy != nil)
                 Button("Compare") { tab.compare() }.disabled(!tab.canCompare)
                 Button("Merge & Push…") {
                     if let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
@@ -313,6 +337,7 @@ struct History: View {
                         Divider().frame(height:15)
                         Text(file.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer()
+                        Button("Blame & History…") { tab.inspect(file) }.disabled(tab.busy != nil)
                     } else {
                         Text("History").fontWeight(.semibold)
                         Text("\(snapshot.commits.count) loaded").foregroundStyle(.secondary)
@@ -400,6 +425,7 @@ struct Details: View {
                             if !dir.isEmpty { Text(dir).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                         }
                     }.padding(.vertical,4).help(file.path).tag(file.id)
+                    .contextMenu { Button("Blame & History…") { tab.inspect(file) }.disabled(tab.busy != nil) }
                 }
             }.listStyle(.inset)
                 .onChange(of:tab.id) { filter = "" }

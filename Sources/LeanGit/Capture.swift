@@ -45,9 +45,25 @@ import ScreenCaptureKit
         }
     }
 
-    if ProcessInfo.processInfo.environment["LEANGIT_PANEL_DEMO"] == "1" {
-        session.closePatch()
-        session.sheet = .changes
+    if let demo = ProcessInfo.processInfo.environment["LEANGIT_PANEL_DEMO"] {
+        let panel:String
+        switch demo {
+        case "blame":
+            guard let file = session.file else { return }
+            panel = "blame"
+            session.inspect(file)
+        case "rebase":
+            guard let master = session.branches.first(where:{ $0.name == "refs/heads/master" }) else { return }
+            panel = "rebase"
+            session.previewHistory(.rebase,target:master)
+        case "resolution":
+            panel = "resolution"
+            session.sheet = .resolution
+        default:
+            panel = "changes"
+            session.closePatch()
+            session.sheet = .changes
+        }
         try? await Task.sleep(for:.seconds(2))
         if let sheet = window.attachedSheet {
             do {
@@ -60,7 +76,7 @@ import ScreenCaptureKit
                     config.ignoreShadowsSingleWindow = true
                     let image = try await SCScreenshotManager.captureImage(
                         contentFilter:SCContentFilter(desktopIndependentWindow:own),configuration:config)
-                    try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])?.write(to:folder.appendingPathComponent("changes.png"))
+                    try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])?.write(to:folder.appendingPathComponent(panel+".png"))
                 }
             } catch { try? Data("Panel capture failed".utf8).write(to:folder.appendingPathComponent("failure.txt")) }
         }
