@@ -107,7 +107,7 @@ struct StatusBar: View {
                 let count = times.map { list in list.filter { $0 > Int(measuredAt.timeIntervalSince1970)-86400 }.count }
                 Label(count.map { "\($0) " + ($0 == 1 ? "commit" : "commits") + " · 24h" } ?? "— commits · 24h",systemImage:"clock")
                     .help("Unique commits in the past 24 hours across HEAD, local and remote-tracking branches and tags. Uses local Git history and committer time, including merges.")
-                Label("\(snapshot.refs.lazy.filter(\.local).count) local branches",systemImage:"point.3.connected.trianglepath.dotted")
+                Label("\(snapshot.localCount) local branches",systemImage:"point.3.connected.trianglepath.dotted")
                 Label("\(snapshot.trees.count) "+(snapshot.trees.count == 1 ? "worktree" : "worktrees"),systemImage:"folder")
             }
             Spacer(minLength:12)

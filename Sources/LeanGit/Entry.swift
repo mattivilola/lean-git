@@ -14,7 +14,7 @@ import GitCore
                 .preferredColorScheme(work.captureScheme)
                 .tint(LeanBrand.accent)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    work.active?.refresh()
+                    if work.active?.snapshot != nil { work.active?.refresh() }
                 }
                 .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
                     work.active?.refresh()
@@ -179,7 +179,7 @@ struct Sidebar: View {
             TextField("Filter branches and tags",text:$tab.filter).textFieldStyle(.roundedBorder).padding(10)
             if let snapshot = tab.snapshot {
                 List {
-                    section("Local",snapshot.refs.filter(\.local),$showLocal)
+                    outline("Local",snapshot.locals,snapshot.localCount,$showLocal)
                     DisclosureGroup(isExpanded:$showTrees) {
                         ForEach(snapshot.trees) { tree in
                             Button { work.open(tree.path) } label: {
@@ -188,8 +188,8 @@ struct Sidebar: View {
                             }.buttonStyle(.plain).help(tree.path)
                         }
                     } label: { title("Worktrees",snapshot.trees.count) }
-                    section("Remotes",snapshot.refs.filter(\.remote),$showRemote)
-                    section("Tags",snapshot.refs.filter(\.tag),$showTags)
+                    outline("Remotes",snapshot.remotes,snapshot.branches.count-snapshot.localCount,$showRemote)
+                    tags(snapshot.tags)
                 }.listStyle(.sidebar)
             } else { Spacer() }
             Divider()
@@ -200,17 +200,46 @@ struct Sidebar: View {
     func title(_ name:String,_ count:Int) -> some View {
         HStack { Text(name).fontWeight(.semibold); Spacer(); Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
     }
-    func section(_ name:String,_ refs:[Reference],_ expanded:Binding<Bool>) -> some View {
-        let matches = refs.filter { tab.filter.isEmpty || $0.short.localizedCaseInsensitiveContains(tab.filter) }
-        return DisclosureGroup(isExpanded:tab.filter.isEmpty ? expanded : .constant(true)) {
-            ForEach(matches) { ref in
-                let current = tab.snapshot?.current.branch == ref.name
-                HStack {
+    func outline(_ name:String,_ folders:BranchFolders,_ total:Int,_ expanded:Binding<Bool>) -> some View {
+        let filtering = !tab.filter.isEmpty
+        let rows = expanded.wrappedValue || filtering ? folders.rows(expanded:tab.expanded,query:tab.filter) : []
+        return DisclosureGroup(isExpanded:filtering ? .constant(true) : expanded) {
+            ForEach(rows) { row in
+                Group {
+                    if let ref = row.ref {
+                        branch(ref,row.title)
+                    } else {
+                        let open = filtering || tab.expanded.contains(row.id)
+                        Button { tab.toggleFolder(row.id) } label: {
+                            HStack(spacing:6) {
+                                Image(systemName:open ? "chevron.down" : "chevron.right").font(.caption2).frame(width:9)
+                                Image(systemName:open ? "folder.fill" : "folder")
+                                Text(row.title).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Text("\(row.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }.padding(.vertical,3).contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(filtering).accessibilityValue(open ? "Expanded" : "Collapsed")
+                    }
+                }.padding(.leading,CGFloat(min(5,row.depth)*12))
+            }
+        } label: { title(name,filtering ? rows.filter { $0.ref != nil }.count : total) }
+    }
+    func tags(_ refs:[Reference]) -> some View {
+        let matches = tab.filter.isEmpty ? refs : refs.filter { $0.short.localizedCaseInsensitiveContains(tab.filter) }
+        return DisclosureGroup(isExpanded:tab.filter.isEmpty ? $showTags : .constant(true)) {
+            if showTags || !tab.filter.isEmpty {
+                ForEach(matches) { ref in branch(ref,ref.short) }
+            }
+        } label: { title("Tags",matches.count) }
+    }
+    func branch(_ ref:Reference,_ label:String) -> some View {
+        let current = tab.snapshot?.current.branch == ref.name
+        return HStack {
                     Button { tab.reveal(ref) } label: {
                         HStack {
                         Image(systemName:current ? "checkmark.circle.fill" : ref.tag ? "tag" : "arrow.triangle.branch")
                             .foregroundStyle(current ? LeanBrand.accent : .secondary)
-                        Text(ref.short).lineLimit(1).truncationMode(.middle).fontWeight(current ? .semibold : .regular)
+                        Text(label).lineLimit(1).truncationMode(.middle).fontWeight(current ? .semibold : .regular)
                         Spacer()
                         if tab.saves.contains(where: { $0.branch.name == ref.name }) {
                             Image(systemName:"tray.full").help("Saved work")
@@ -238,9 +267,8 @@ struct Sidebar: View {
                         guard let item = items.first else { return false }
                         return tab.dropBranch(item,on:ref)
                     }
-            }
-        } label: { title(name,matches.count) }
     }
+
 }
 
 struct History: View {
@@ -313,13 +341,7 @@ struct History: View {
         }
     }
     func branchMenu(_ ref:Reference?,placeholder:String,choice:Binding<String>) -> some View {
-        Menu {
-            ForEach(tab.branches) { item in
-                Button(item.short + (item.remote ? " · remote" : "")) { choice.wrappedValue = item.name }
-            }
-        } label: {
-            Label(ref?.short ?? placeholder,systemImage:"arrow.triangle.branch").lineLimit(1).truncationMode(.middle)
-        }.frame(maxWidth:210).help(placeholder)
+        BranchPicker(tab:tab,ref:ref,placeholder:placeholder,choice:choice)
     }
 }
 
@@ -381,5 +403,38 @@ struct Details: View {
             }.listStyle(.inset)
                 .onChange(of:tab.id) { filter = "" }
         }
+    }
+}
+
+private struct BranchPicker: View {
+    let tab: Session
+    let ref: Reference?
+    let placeholder: String
+    @Binding var choice: String
+    @State private var showing = false
+    @State private var query = ""
+    var body: some View {
+        Button { query = ""; showing = true } label: {
+            HStack(spacing:5) {
+                Image(systemName:"arrow.triangle.branch")
+                Text(ref?.short ?? placeholder).lineLimit(1).truncationMode(.middle)
+                Image(systemName:"chevron.down").font(.caption)
+            }.frame(maxWidth:.infinity)
+        }.frame(maxWidth:210).help(placeholder)
+            .popover(isPresented:$showing) {
+                VStack {
+                    TextField("Find a branch",text:$query).textFieldStyle(.roundedBorder)
+                    List(tab.branches.filter { query.isEmpty || $0.short.localizedCaseInsensitiveContains(query) }) { item in
+                        Button { choice = item.name; showing = false } label: {
+                            HStack {
+                                Image(systemName:item.remote ? "cloud" : "arrow.triangle.branch")
+                                Text(item.short).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                if item.name == choice { Image(systemName:"checkmark") }
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).help(item.name)
+                    }
+                }.padding(12).frame(width:345,height:340)
+            }
     }
 }

@@ -14,8 +14,10 @@ struct OperationStore {
     let directory: URL
     let checkout: URL
     init(_ repo: Repository) throws {
-        let gitDir = try repo.text(["rev-parse","--absolute-git-dir"])
-        let common = try repo.text(["rev-parse","--path-format=absolute","--git-common-dir"])
+        try self.init(repo,paths:repo.directories())
+    }
+    init(_ repo: Repository, paths:[String]) throws {
+        let gitDir = paths[0], common = paths[1]
         let root = try FileManager.default.url(for:.applicationSupportDirectory, in:.userDomainMask,
                                                appropriateFor:nil,create:true)
         directory = root.appending(path:"Lean Git/Operations/"+identity(common))

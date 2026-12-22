@@ -68,12 +68,21 @@ public struct Snapshot: Sendable {
     public let refs: [Reference]
     public let commits: [Commit]
     public let lanes: [Lane]
+    public let locals, remotes: BranchFolders
+    public let branches, tags: [Reference]
+    public let localCount: Int
     public let labels: [String: [Reference]]
     init(current: Checkout, trees: [Checkout], refs: [Reference], commits: [Commit]) {
         self.current = current
         self.trees = trees
         self.refs = refs
         self.commits = commits
+        let local = refs.filter(\.local), remote = refs.filter(\.remote)
+        branches = local + remote
+        localCount = local.count
+        locals = BranchFolders(local)
+        remotes = BranchFolders(remote)
+        tags = refs.filter(\.tag)
         labels = Dictionary(grouping: refs, by: \.oid)
         lanes = Lane.layout(commits)
     }

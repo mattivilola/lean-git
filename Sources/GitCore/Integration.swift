@@ -82,7 +82,9 @@ extension Repository {
     }
 
     public func pendingIntegration() throws -> Integration? {
-        let store = try OperationStore(self)
+        try pendingIntegration(OperationStore(self))
+    }
+    func pendingIntegration(_ store:OperationStore) throws -> Integration? {
         let item: Integration? = try store.load(store.merge)
         return item?.phase == "finished" ? nil : item
     }

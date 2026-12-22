@@ -33,7 +33,7 @@ public struct Repository: Hashable, Sendable {
     }()
 
     // The default path is network-free. Interactive actions opt into normal Git configuration.
-    func run(_ arguments: [String], limit: Int = 16 << 20, preview: Bool = false, interactive: Bool = false, extra: [String:String] = [:]) throws -> Data {
+    func run(_ arguments: [String], limit: Int = 16 << 20, preview: Bool = false, acceptDiff: Bool = false, interactive: Bool = false, extra: [String:String] = [:]) throws -> Data {
         try Task.checkCancellation()
         let child = Process()
         child.executableURL = Self.executable
@@ -85,7 +85,7 @@ public struct Repository: Hashable, Sendable {
             }
         }
         child.waitUntilExit()
-        guard child.terminationStatus == 0 else {
+        guard child.terminationStatus == 0 || (acceptDiff && child.terminationStatus == 1) else {
             if interactive { throw GitFailure("Git stopped during " + (arguments.first(where: { !$0.contains("=") && !$0.hasPrefix("-") }) ?? "operation") + ". Check repository permissions, hooks and credentials. Refresh before retrying.") }
             throw GitFailure("Git could not complete \(arguments.first ?? "the request"). Check the checkout, local history and Command Line Tools.")
         }
@@ -102,10 +102,23 @@ public struct Repository: Hashable, Sendable {
         Repository(try text(["rev-parse","--show-toplevel"]))
     }
 
+    func directories() throws -> [String] {
+        let paths = try text(["rev-parse","--path-format=absolute","--absolute-git-dir","--git-common-dir","--show-toplevel"]).components(separatedBy:"\n")
+        try requireState(paths.count == 3 && paths.allSatisfy { $0.hasPrefix("/") },"Unsupported checkout path.")
+        return paths
+    }
+
     public func watchPaths() throws -> [String] {
-        let local = try text(["rev-parse", "--absolute-git-dir"])
-        let shared = try text(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        return Array(Set([local, shared])).sorted()
+        Array(Set(try directories().prefix(2))).sorted()
+    }
+
+    public func workspace(count:Int) throws -> (Snapshot,Integration?,[BranchSave],[String]) {
+        let paths = try directories()
+        let store = try OperationStore(self,paths:paths)
+        let root = Repository(paths[2])
+        try requireState(root == self,"Open the root of the checkout.")
+        return (try snapshotAtRoot(count:count), try pendingIntegration(store), try savedBranches(store),
+                Array(Set(paths.prefix(2))).sorted())
     }
 
     public func refs() throws -> [Reference] {
@@ -130,7 +143,11 @@ public struct Repository: Hashable, Sendable {
     }
 
     public func snapshot(count: Int = 300) throws -> Snapshot {
-        let root = try root()
+        try root().snapshotAtRoot(count:count)
+    }
+
+    private func snapshotAtRoot(count:Int) throws -> Snapshot {
+        let root = self
         let trees = try root.worktrees()
         guard let current = trees.first(where: { Repository($0.path) == root }) else {
             throw GitFailure("Choose a local working checkout.")

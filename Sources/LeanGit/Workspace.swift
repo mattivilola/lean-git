@@ -61,6 +61,24 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     var reading = false
     var error: String?
     var filter = ""
+    var expanded: Set<String> = []
+    var draft = ""
+    private var debounce: Task<Void,Never>?
+    private var watched = [String]()
+    func toggleFolder(_ key:String) {
+        if !expanded.insert(key).inserted { expanded.remove(key) }
+        if ProcessInfo.processInfo.environment["LEANGIT_FIXTURES"] == nil {
+            UserDefaults.standard.set(Array(expanded),forKey:"folders."+repo.path)
+        }
+    }
+    func revealCurrentFolder(_ name:String?) {
+        guard let name else { return }
+        var parts = name.split(separator:"/")
+        while parts.count > 3 {
+            parts.removeLast()
+            expanded.insert(parts.joined(separator:"/"))
+        }
+    }
     var search = ""
     var limit = 300
     @ObservationIgnored var reviewAnchor: String?
@@ -73,10 +91,11 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     private var active = false
     init(path: String) {
         repo = Repository(path)
+        expanded = Set(UserDefaults.standard.stringArray(forKey:"folders."+repo.path) ?? [])
         destination = UserDefaults.standard.string(forKey: "target."+repo.path) ?? ""
     }
 
-    var branches: [Reference] { snapshot?.refs.filter { !$0.tag } ?? [] }
+    var branches: [Reference] { snapshot?.branches ?? [] }
     var selectedRef: Reference? { branches.first { $0.name == source } }
     var targetRef: Reference? { branches.first { $0.name == destination } }
     var canCompare: Bool { source != destination && selectedRef != nil && targetRef != nil && !loading }
@@ -89,6 +108,7 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
     }
     func deactivate() {
         active = false
+        debounce?.cancel()
         watch = nil
         refreshJob?.cancel()
         refreshAgain = false
@@ -101,16 +121,26 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
         let count = limit
         refreshJob = Task { [weak self, repo] in
             do {
-                let paths = try await read { try repo.watchPaths() }
+                let (result, pending, branchSaves, paths) = try await read { try repo.workspace(count:count) }
                 guard let self else { return }
-                if watch == nil {
-                    watch = Watch(paths) { [weak self] in Task { @MainActor in self?.refresh() } }
+                if watch == nil || watched != paths {
+                    watched = paths
+                    watch = Watch(paths) { [weak self] in
+                        Task { @MainActor in
+                            guard let self, self.active else { return }
+                            self.debounce?.cancel()
+                            self.debounce = Task { [weak self] in
+                                do { try await Task.sleep(for:.milliseconds(160)) } catch { return }
+                                self?.refresh()
+                            }
+                        }
+                    }
                 }
-                let (result, pending, branchSaves) = try await read {
-                    (try repo.snapshot(count: count), try repo.pendingIntegration(), try repo.savedBranches())
+                if integration != nil || pending != nil { integration = pending }
+                if !saves.isEmpty || !branchSaves.isEmpty { saves = branchSaves }
+                if snapshot?.current.branch != result.current.branch {
+                    revealCurrentFolder(result.current.branch)
                 }
-                integration = pending
-                saves = branchSaves
                 if afterWrite {
                     afterWrite = false
                     source = result.current.branch ?? ""
@@ -125,7 +155,10 @@ private func read<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) 
                         } ?? result.refs.first { $0.local && $0.name != source }?.name ?? ""
                     }
                 }
-                snapshot = result
+                if snapshot?.current != result.current || snapshot?.trees != result.trees ||
+                    snapshot?.refs != result.refs || snapshot?.commits.map(\.id) != result.commits.map(\.id) {
+                    snapshot = result
+                }
                 if selection == nil, comparison == nil, !reading,
                    let first = result.commits.first(where: { $0.id == result.current.oid }) ?? result.commits.first {
                     select(first)

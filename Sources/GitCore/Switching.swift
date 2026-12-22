@@ -20,7 +20,9 @@ public struct SwitchPlan: Sendable {
 
 extension Repository {
     public func savedBranches() throws -> [BranchSave] {
-        let store = try OperationStore(self)
+        try savedBranches(OperationStore(self))
+    }
+    func savedBranches(_ store:OperationStore) throws -> [BranchSave] {
         guard FileManager.default.fileExists(atPath:store.checkout.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at:store.checkout,includingPropertiesForKeys:nil)
             .filter { $0.lastPathComponent.hasPrefix("save-") && $0.pathExtension == "json" }
