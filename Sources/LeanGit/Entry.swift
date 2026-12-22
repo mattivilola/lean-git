@@ -82,6 +82,9 @@ import GitCore
                 Toggle("Show Status Bar", isOn:$showStatusBar)
                 Divider()
                 Button("Refresh") { work.active?.refresh(force:true) }.keyboardShortcut("r")
+                Button("Review Inbox…") { work.active?.openInbox() }
+                    .keyboardShortcut("i",modifiers:[.command,.shift])
+                    .disabled(work.active?.snapshot == nil || work.active?.sheet != nil)
                 Button("Compare Branches") { work.active?.compare() }.keyboardShortcut("k").disabled(work.active?.canCompare != true)
                 Button("Preview Merge & Push…") {
                     if let tab = work.active, let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
@@ -215,6 +218,14 @@ struct Sidebar: View {
     @State private var showTrees = true
     var body: some View {
         VStack(spacing:0) {
+            Button { tab.openInbox() } label: {
+                HStack {
+                    Label("Review inbox",systemImage:"tray.full")
+                    Spacer()
+                    Text("⇧⌘I").font(.caption).foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.horizontal,13).padding(.top,12)
+                .disabled(tab.snapshot == nil || tab.slow)
             TextField("Filter branches and tags",text:$tab.filter).textFieldStyle(.roundedBorder).padding(10)
             if let snapshot = tab.snapshot {
                 List {
@@ -427,8 +438,15 @@ struct History: View {
                     if let review = tab.comparison, tab.file == nil {
                         Text(review.source.short+" → "+review.target.short).lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Text(tab.reviewMismatch ? "Selection changed · Compare again" : "Committed changes only")
-                            .foregroundStyle(.secondary)
+                        if tab.reviewMismatch {
+                            Text("Selection changed · Compare again").foregroundStyle(.secondary)
+                        } else if review.count > 0 {
+                            let reviewed = tab.ledger?.state(review.source,into:review.target) == .reviewed
+                            Button(reviewed ? "Mark unread" : "Mark reviewed",systemImage:reviewed ? "arrow.uturn.backward" : "checkmark.circle") {
+                                tab.setReviewed(review,!reviewed)
+                            }.disabled(tab.stale || tab.reading || tab.busy != nil)
+                        }
+                        Button("Inbox",systemImage:"tray") { tab.openInbox() }
                     } else if tab.file == nil {
                         Button("Jump to HEAD") { if let c = snapshot.commits.first(where: { $0.id == snapshot.current.oid }) { tab.search = ""; tab.select(c) } }
                         Spacer()
@@ -523,7 +541,7 @@ struct Details: View {
     }
 }
 
-private struct BranchPicker: View {
+struct BranchPicker: View {
     let tab: Session
     let ref: Reference?
     let placeholder: String

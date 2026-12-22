@@ -102,6 +102,8 @@ struct HistoryFilter: Sendable {
     var source = ""
     var destination = ""
     var comparison: Comparison?
+    var ledger: ReviewLedger?
+    var inboxDestination:String?
     private var reviewTargets: [String:String] = [:]
     func reviewTarget(_ ref:Reference) -> Reference? {
         snapshot?.reviewTarget(for:ref, remembered:reviewTargets[ref.name])
@@ -430,6 +432,7 @@ struct HistoryFilter: Sendable {
                         }
                     }
                 }
+                loadLedger()
                 comparison = review
                 changes = review.files
                 stale = review.outdated(in: snapshot?.refs ?? [])

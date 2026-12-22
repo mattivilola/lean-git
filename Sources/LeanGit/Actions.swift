@@ -4,9 +4,9 @@ import GitCore
 
 enum OperationSheet: Identifiable {
     case merge(MergePlan), checkout(SwitchPlan), recovery, create(Reference), sync(SyncPlan)
-    case history(HistoryPlan), resolution, inspect(String,String)
+    case history(HistoryPlan), resolution, inbox, inspect(String,String)
     var id: String {
-        switch self { case .merge: "merge"; case .checkout: "switch"; case .recovery: "recovery"; case .create: "create"; case .sync: "sync"; case .history: "history"; case .resolution: "resolution"; case .inspect: "inspect" }
+        switch self { case .merge: "merge"; case .checkout: "switch"; case .recovery: "recovery"; case .create: "create"; case .sync: "sync"; case .history: "history"; case .resolution: "resolution"; case .inbox: "inbox"; case .inspect: "inspect" }
     }
 }
 
@@ -86,6 +86,7 @@ struct ActionSheet: View {
     @State private var branchName = ""
     var body: some View {
         if case .history(let plan) = purpose { HistoryPanel(tab:tab,plan:plan) }
+        else if case .inbox = purpose { ReviewInbox(tab:tab) }
         else if case .resolution = purpose { ResolutionPanel(tab:tab) }
         else if case .inspect(let path,let oid) = purpose { InspectPanel(tab:tab,path:path,oid:oid) }
         else { standard }
@@ -104,7 +105,7 @@ struct ActionSheet: View {
             case .merge(let plan): merge(plan)
             case .checkout(let plan): checkout(plan)
             case .recovery: recovery
-            case .history, .resolution, .inspect: EmptyView()
+            case .history, .resolution, .inbox, .inspect: EmptyView()
             case .create(let branch):
                 Text("Create a branch from "+branch.short).font(.title2.bold())
                 TextField("feature/branch-name",text:$branchName).textFieldStyle(.roundedBorder)
