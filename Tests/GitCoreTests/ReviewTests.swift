@@ -89,9 +89,9 @@ extension Fixture {
         try write("reviewed","a.txt")
         try git("commit","-am","Reviewed")
     }
-    func plan() throws -> MergePlan {
+    func plan(progress:MergeProgress? = nil) throws -> MergePlan {
         let refs = try repo.refs()
-        return try repo.prepareMerge(#require(refs.first { $0.short == "agent/ui" }),into:#require(refs.first { $0.short == "master" }))
+        return try repo.prepareMerge(#require(refs.first { $0.short == "agent/ui" }),into:#require(refs.first { $0.short == "master" }),progress:progress)
     }
     func tip(_ ref:String) throws -> String {
         String(decoding:try git("rev-parse",ref),as:UTF8.self).trimmingCharacters(in:.newlines)
@@ -114,8 +114,16 @@ extension Fixture {
     try f.setupRemote()
     try f.dirty()
     let state = try f.state()
-    let plan = try f.plan()
-    _ = try f.repo.integrate(plan)
+    let preview = MergeProgress(previewing:"master")
+    let plan = try f.plan(progress:preview)
+    #expect(preview.snapshot().timings.map(\.step) == [.compare,.fetch,.preview,.confirmPreview])
+    let progress = MergeProgress(plan)
+    _ = try f.repo.integrate(plan,progress:progress)
+    progress.finish()
+    let receipt = progress.snapshot()
+    #expect(receipt.timings.map(\.step) == [.recheck,.checkout,.merge,.validate,.checkRemote,.push,.verifyRemote,.cleanup])
+    #expect(receipt.finished && receipt.number == 8 && receipt.total == 8)
+    #expect(receipt.timings.map(\.duration).reduce(.zero,+) == receipt.elapsed)
     #expect(try f.tip("master^1") == plan.target.oid)
     #expect(try f.tip("master^2") == plan.source.oid)
     #expect(try f.tip("HEAD") == plan.source.oid)
@@ -147,12 +155,17 @@ extension Fixture {
     let hook = ".git/remote.git/hooks/pre-receive"
     try f.write("#!/bin/sh\nexit 1\n",hook)
     try FileManager.default.setAttributes([.posixPermissions:0o755],ofItemAtPath:f.path.appendingPathComponent(hook).path)
-    #expect(throws: GitFailure.self) { try f.repo.integrate(plan) }
+    let progress = MergeProgress(plan)
+    #expect(throws: GitFailure.self) { try f.repo.integrate(plan,progress:progress) }
+    #expect(progress.snapshot().step == .verifyRemote)
+    #expect(!progress.snapshot().timings.contains { $0.step == .cleanup })
     let merged = try f.tip("master")
     #expect(try f.repo.pendingIntegration()?.commit == merged)
     #expect(try f.tip("origin/master") == plan.target.oid)
     try f.write("#!/bin/sh\nexit 0\n",hook)
-    _ = try f.repo.retryPush()
+    let retry = MergeProgress(plan,retry:true)
+    _ = try f.repo.retryPush(progress:retry)
+    #expect(retry.snapshot().timings.map(\.step) == [.checkRemote,.push,.verifyRemote,.cleanup])
     #expect(try f.tip("origin/master") == merged)
     #expect(try f.tip("master") == merged)
 }
@@ -201,7 +214,10 @@ extension Fixture {
     try f.git("switch","master")
     let plan = try f.plan()
     #expect(plan.updatesCurrent)
-    _ = try f.repo.integrate(plan)
+    let progress = MergeProgress(plan)
+    _ = try f.repo.integrate(plan,progress:progress)
+    #expect(progress.snapshot().timings.map(\.step) == [.recheck,.merge,.validate,.checkRemote,.push,.verifyRemote])
+    #expect(progress.snapshot().total == 6)
     #expect(try f.tip("HEAD^2") == plan.source.oid)
     #expect(try f.tip("origin/master") == f.tip("HEAD"))
     try f.write("master changed","a.txt")
@@ -256,4 +272,20 @@ extension Fixture {
     #expect(try f.repo.recentCommits(head:head).count == 2)
     #expect(try f.repo.recentCommits(head:head,now:Date().addingTimeInterval(90000)).isEmpty)
     #expect(throws:GitFailure.self) { try f.repo.recentCommits(head:"--all") }
+}
+
+@Test func mergeClockStopsAndCoalescesRepeatedVerification() {
+    let report = MergeProgress(previewing:"master")
+    let start = ContinuousClock.now
+    report.begin(.compare,at:start)
+    report.begin(.fetch,at:start + .seconds(2))
+    report.begin(.fetch,at:start + .seconds(3))
+    report.finish(at:start + .seconds(67))
+    report.finish(at:start + .seconds(68))
+    report.begin(.preview,at:start + .seconds(69))
+    let state = report.snapshot()
+    #expect(state.step == .fetch && state.number == 2 && state.total == 4)
+    #expect(state.elapsed == .seconds(67))
+    #expect(state.stepElapsed == .seconds(65))
+    #expect(state.timings.count == 2)
 }

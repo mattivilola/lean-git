@@ -16,7 +16,7 @@ struct ChangesPanel: View {
                     .lineLimit(1).truncationMode(.middle)
                 WorkBadge(badge:working.badge,files:false)
                 Spacer()
-                if tab.busy != nil || working.reloading { DelayedProgress(label:tab.busy).controlSize(.small) }
+                if (tab.busy != nil && tab.mergeProgress == nil) || (tab.busy == nil && working.reloading) { DelayedProgress(label:tab.busy).controlSize(.small) }
                 Button("Reload",systemImage:"arrow.clockwise") { working.refresh(urgently:true) }.disabled(tab.slow)
                 Button("Done") { tab.changesOpen = false }.keyboardShortcut(.cancelAction)
             }.padding(.horizontal,12).frame(height:47)

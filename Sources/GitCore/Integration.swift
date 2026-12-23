@@ -53,7 +53,8 @@ extension Repository {
     }
 
     /// Fetch only after a deliberate preview request. No branch or worktree is changed here.
-    public func prepareMerge(_ source:Reference, into target:Reference) throws -> MergePlan {
+    public func prepareMerge(_ source:Reference, into target:Reference, progress:MergeProgress? = nil) throws -> MergePlan {
+        progress?.begin(.compare)
         let store = try OperationStore(self)
         return try store.locked {
             try requireState(try pendingIntegration(store) == nil,"Review the pending integration first.")
@@ -63,7 +64,9 @@ extension Repository {
             let comparison = try compare(source,into:target)
             try requireState(comparison.count > 0,"Already integrated. Nothing to push.")
             let (remote,route) = try upstream(target)
+            progress?.begin(.fetch)
             try action(["fetch","--no-tags","--no-write-fetch-head","--no-recurse-submodules","--no-prune","--refmap=","--",remote,target.name])
+            progress?.begin(.preview)
             let output = try run(["merge-tree","--write-tree","--name-only","--no-messages","-z",target.oid,source.oid],
                                  acceptDiff:true,interactive:true)
             let fields = output.split(separator:0)
@@ -76,6 +79,7 @@ extension Repository {
             try requireState(tree.count == source.oid.count && tree.allSatisfy(\.isHexDigit),"No clean merge result.")
             let plan = MergePlan(source:source,target:target,checkout:current,remote:remote,route:route,
                                  incoming:comparison.count,files:try changes(from:target.oid,to:tree),tree:tree)
+            progress?.begin(.confirmPreview)
             try requireState(try remoteTip(plan) == target.oid,
                              "Local \(target.short) and \(plan.publication) differ. Reconcile them first to avoid publishing unrelated commits.")
             try validate([source,target])
@@ -91,7 +95,8 @@ extension Repository {
         return item?.phase == "finished" ? nil : item
     }
 
-    public func integrate(_ plan:MergePlan) throws -> String {
+    public func integrate(_ plan:MergePlan, progress:MergeProgress? = nil) throws -> String {
+        progress?.begin(.recheck)
         let store = try OperationStore(self)
         return try store.locked {
             try requireState(try pendingIntegration(store) == nil,"Review the pending integration first.")
@@ -104,6 +109,7 @@ extension Repository {
             var item = Integration(plan:plan,worktree:temp.path,phase:"preparing")
             try store.save(item,store.merge)
             if !plan.updatesCurrent {
+                progress?.begin(.checkout)
                 try action(["worktree","add","--detach","--",folder,plan.target.oid])
             }
             try checkDestination(plan.target,plan.checkout)
@@ -111,10 +117,12 @@ extension Repository {
             try requireState(try temp.text(["rev-parse","HEAD"]) == plan.target.oid,"Integration checkout changed.")
             try requireState(try temp.statusBytes().isEmpty,"The integration checkout has local edits.")
             try validate([plan.source,plan.target])
+            progress?.begin(.merge)
             item.phase = "merging"
             try store.save(item,store.merge)
             try temp.action(["merge","--no-ff","--no-autostash","--no-overwrite-ignore","--no-edit",
                              "-m","Merge branch '\(plan.source.short)' into \(plan.target.short)",plan.source.oid])
+            progress?.begin(.validate)
             let id = try temp.text(["rev-parse","HEAD"])
             let record = try temp.text(["show","-s","--format=%P %T",id])
             try requireState(record == "\(plan.target.oid) \(plan.source.oid) \(plan.tree)",
@@ -131,19 +139,20 @@ extension Repository {
             }
             item.phase = "merged"
             try store.save(item,store.merge)
-            return try publish(item,store:store)
+            return try publish(item,store:store,progress:progress)
         }
     }
 
-    public func retryPush() throws -> String {
+    public func retryPush(progress:MergeProgress? = nil) throws -> String {
         let store = try OperationStore(self)
         return try store.locked {
             guard let item = try pendingIntegration(store), item.canRetry else { throw GitFailure("No verified pending push.") }
-            return try publish(item,store:store)
+            return try publish(item,store:store,progress:progress)
         }
     }
 
-    private func publish(_ pending:Integration, store:OperationStore) throws -> String {
+    private func publish(_ pending:Integration, store:OperationStore, progress:MergeProgress?) throws -> String {
+        progress?.begin(.checkRemote)
         var item = pending
         let plan = item.plan
         guard let id = item.commit else { throw GitFailure("Missing merge result.") }
@@ -156,17 +165,21 @@ extension Repository {
                              "The saved result differs from the reviewed merge.")
             item.phase = "publishing"
             try store.save(item,store.merge)
+            progress?.begin(.push)
             do {
                 try action(["push","--no-follow-tags","--recurse-submodules=no","--",plan.remote,id+":"+plan.target.name])
             } catch {
+                progress?.begin(.verifyRemote)
                 guard (try? remoteTip(plan)) == id else {
                     throw GitFailure("Merged locally. Push failed or could not be verified. Check the remote before retrying.")
                 }
             }
         }
+        progress?.begin(.verifyRemote)
         try requireState(try remoteTip(plan) == id,"Merged locally. Could not confirm the remote result.")
         item.phase = "verified"
         try store.save(item,store.merge)
+        if !plan.updatesCurrent { progress?.begin(.cleanup) }
         try cleanIntegration(item,store:store)
         item.phase = "finished"
         try store.save(item,store.merge)

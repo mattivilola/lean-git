@@ -252,11 +252,20 @@ struct Banners: View {
     var showsBusy = true
     var body: some View {
         let busy = showsBusy ? tab.busy : nil
-        if busy != nil || tab.integration != nil || !tab.saves.isEmpty || tab.notice != nil {
+        if let progress = tab.mergeProgress, tab.busy != nil {
+            MergeStatus(progress:progress,completed:false)
+                .padding(10).background(LeanBrand.accent.opacity(0.08))
+        } else if busy != nil || tab.integration != nil || !tab.saves.isEmpty || tab.notice != nil {
             HStack {
                 if let busy { ProgressView().controlSize(.small); Text(busy) }
-                else if tab.integration != nil { Label("Check unfinished integration",systemImage:"exclamationmark.triangle") }
-                else if let notice = tab.notice { Text(notice); Button("Dismiss",systemImage:"xmark"){tab.notice=nil}.labelStyle(.iconOnly) }
+                else if let item = tab.integration {
+                    Label(item.phase == "verified" ? "Push verified · Check local cleanup" : "Check unfinished integration",
+                          systemImage:"exclamationmark.triangle")
+                } else if let notice = tab.notice {
+                    Text(notice).lineLimit(tab.mergeProgress == nil ? nil : 1).truncationMode(.middle).help(notice)
+                    if let progress = tab.mergeProgress { MergeStatus(progress:progress,completed:true) }
+                    Button("Dismiss",systemImage:"xmark"){tab.notice=nil}.labelStyle(.iconOnly)
+                }
                 Spacer()
                 if tab.integration != nil || !tab.saves.isEmpty {
                     Button("Recovery (\(tab.saves.count + (tab.integration == nil ? 0 : 1)))") { tab.present(.recovery) }.disabled(tab.slow)

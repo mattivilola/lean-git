@@ -78,12 +78,14 @@ struct HistoryFilter: Sendable {
     }
     @ObservationIgnored var activity: (head: String, refs: [Reference], times: [Int], sampled: Date)?
     var sheet: OperationSheet?
+    var mergeProgress: MergeProgress?
     var remoteActivity: RemoteActivity?
     var recentFetchBranch: String?
     @ObservationIgnored var fetchExpiry: Task<Void,Never>?
     var busy: String? {
         didSet {
             guard (busy == nil) != (oldValue == nil) else { return }
+            if busy != nil { mergeProgress = nil }
             slowJob?.cancel()
             guard busy != nil else { if slow { slow = false }; return }
             slowJob = Task { [weak self] in
@@ -96,7 +98,9 @@ struct HistoryFilter: Sendable {
     /// Actions check `busy` themselves.
     private(set) var slow = false
     @ObservationIgnored private var slowJob: Task<Void,Never>?
-    var notice: String?
+    var notice: String? {
+        didSet { if busy == nil { mergeProgress = nil } }
+    }
     var saves: [BranchSave] = []
     var integration: Integration?
     var afterWrite = false

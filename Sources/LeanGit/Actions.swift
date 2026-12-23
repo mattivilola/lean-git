@@ -12,28 +12,36 @@ enum OperationSheet: Identifiable {
 }
 
 extension Session {
-    func perform<T: Sendable>(_ title:String, _ task:@escaping @Sendable (Repository) throws -> T,
+    func perform<T: Sendable>(_ title:String, progress:MergeProgress? = nil, _ task:@escaping @Sendable (Repository) throws -> T,
                               then:@escaping @MainActor (T) -> Void) {
         guard busy == nil else { return }
         busy = title
+        mergeProgress = progress
         error = nil
         notice = nil
         Task {
-            defer { remoteActivity = nil; busy = nil; refresh() }
+            defer {
+                progress?.finish()
+                if notice == nil { mergeProgress = nil }
+                remoteActivity = nil
+                busy = nil
+                refresh()
+            }
             do {
                 let value = try await Task.detached(priority:.userInitiated) { [repo] in try task(repo) }.value
                 then(value)
             } catch {
-                self.error = error.localizedDescription
+                self.error = (progress.map { $0.failureContext+" · " } ?? "") + error.localizedDescription
             }
         }
     }
 
-    func write(_ label:String, _ body:@escaping @Sendable (Repository) throws -> String) {
+    func write(_ label:String, progress:MergeProgress? = nil, _ body:@escaping @Sendable (Repository) throws -> String) {
         guard busy == nil else { return }
         sheet = nil
         working.cancel()
-        perform(label,body) { [self] message in
+        perform(label,progress:progress,body) { [self] message in
+            if progress != nil { integration = nil }
             notice = message
             source = ""
             afterWrite = true
@@ -53,7 +61,8 @@ extension Session {
         }
         source = from.name
         destination = to.name
-        perform("Checking the remote and merge result…",{ try $0.prepareMerge(from,into:to) }) { [self] in sheet = .merge($0) }
+        let progress = MergeProgress(previewing:to.short)
+        perform("Preparing merge preview…",progress:progress,{ try $0.prepareMerge(from,into:to,progress:progress) }) { [self] in sheet = .merge($0) }
     }
     var currentBranch: Reference? {
         guard let current = snapshot?.current else { return nil }
@@ -231,7 +240,8 @@ struct ActionSheet: View {
                 Button("Review files") { tab.sheet = nil; tab.compare() }
                 Spacer()
                 Button("Merge & Push") {
-                    tab.write("Merging and verifying publication…") { try $0.integrate(plan) }
+                    let progress = MergeProgress(plan)
+                    tab.write("Merge & Push…",progress:progress) { try $0.integrate(plan,progress:progress) }
                 }.buttonStyle(.borderedProminent)
             }
         }
@@ -272,7 +282,10 @@ struct ActionSheet: View {
                     HStack {
                         Button("Show in Finder") { NSWorkspace.shared.selectFile(nil,inFileViewerRootedAtPath:item.worktree) }
                         if item.canRetry {
-                            Button("Verify & Retry Push") { tab.write("Checking remote…") { try $0.retryPush() } }
+                            Button("Verify & Retry Push") {
+                                let progress = MergeProgress(item.plan,retry:true)
+                                tab.write("Checking remote…",progress:progress) { try $0.retryPush(progress:progress) }
+                            }
                         }
                         Button("Handle Manually") {
                             tab.write("Keeping recovery files…") { try $0.leaveIntegrationForManualRecovery(); return "Left for manual recovery." }

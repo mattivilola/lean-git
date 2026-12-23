@@ -6,6 +6,8 @@ Lean Git compares local commits. An explicit merge preview fetches the destinati
 
 When the destination is free, Lean Git uses a detached linked worktree in the app’s private operations directory. It verifies both parents and the resulting tree before advancing the local destination with an expected-old-value check. A current destination must be clean and updates in place. If a separate worktree owns the destination, open that checkout first. Lean Git never force-pushes or switches the source as a merge shortcut.
 
+The progress banner shows the current step and total elapsed time. Click the clock for time spent on each step. The clock stays on the success message until you dismiss it. Steps vary in duration. Preparing and removing a temporary checkout can take longer than transferring the merge, especially with many files. If you see **Push verified**, the remote already has the commit. Keep Lean Git open while local cleanup finishes. You can leave the repository on its current branch.
+
 If a push fails, review **Recovery**. **Verify & Retry Push** checks the actual remote before trying the same commit again. It will not repeat the merge. A lost response can mean the server already accepted the push. If refs diverged or the result is uncertain, use **Show in Finder** and inspect the worktree and remote manually. **Handle Manually** archives the pending record. It does not undo a merge or recall a push. An unneeded clean integration checkout may be removed, but unique work is retained.
 
 ## Switching branches
