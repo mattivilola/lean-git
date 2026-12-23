@@ -26,6 +26,12 @@ Drag a repository tab to the left or right half of another tab to insert it befo
 
 Local and remote branches use collapsible folders. For example, `feature/editor/selection` appears under **feature → editor**. Each remote has its own folder. The sidebar remembers expanded folders per checkout and reveals the current branch on open. Filter by any part of the full branch name to search inside closed folders. Use the searchable source and destination pickers to compare branches without opening the whole tree.
 
+## Toolbar indicators
+
+**Changes** counts modified files and flags conflicts. **Sync** shows incoming (↓) and outgoing (↑) commits from local tracking data. Both arrows turn orange when the histories diverge. Hover for full counts and click for a fresh remote preview before confirming any pull or push.
+
+A blue dot on **Fetch** means you haven’t fetched for this tracked branch in this tab in the last 15 minutes. It’s a reminder to check. Only a remote check can tell you whether new commits are available. The toolbar never polls the network.
+
 ## Branches and history
 
 The graph uses a laptop for a local branch, a cloud for a remote-tracking branch and a check for HEAD. The current branch shows its ahead (↑) and behind (↓) counts. A remote tip marked **+6** has six commits to review. The dot separator in **name · +2** indicates two additional labels on the same commit. Hover to see all names. Fetch to update the local view of the remote, then choose **Review ↓6** to inspect the incoming commits without pulling, even outside the loaded rows.

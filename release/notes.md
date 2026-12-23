@@ -1,9 +1,9 @@
-Lean Git 0.7.0 makes it easier to see what’s waiting upstream and review work across branches.
+Lean Git 0.7.1 adds toolbar cues for your next action.
 
-- See local and remote tips in the graph, even when several agent branches point to the same commit. Choose Review in the history footer to inspect incoming commits without pulling.
-- Drag one local branch onto another to compare, preview Merge & Push, or rebase the current branch onto the destination. Dropping alone leaves your repository untouched.
-- Right-click a branch or commit for actions on that exact item. Drag sidebar headings to reorder them. Lean Git remembers the layout and open sections for each checkout.
-- Choose Mark & Next to continue through your filtered review inbox. Empty comparisons keep the tabs and panes in place.
-- Lean Git reuses visible sidebar rows and skips building empty panes while the first repository loads.
+- Sync shows how many commits are waiting to pull or push. Orange arrows show both counts when branches diverge. Click to review before making changes.
+- A blue dot on Fetch reminds you to check the remote. It clears for 15 minutes after you fetch this branch in Lean Git. It does not mean new commits have been detected.
+- Changes shows a file count and flags conflicts. Hover over the buttons for details. All indicators use local data, with no background network checks.
+
+Includes the tracking graph, branch actions, customizable sidebar and Mark & Next from 0.7.0.
 
 Requires an Apple silicon Mac, macOS 26 or later and Git. [Guide](https://leangit.com/guide/) · [Recovery](https://github.com/mattivilola/lean-git/blob/main/docs/recovery.md)

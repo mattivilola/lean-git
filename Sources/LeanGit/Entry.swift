@@ -172,12 +172,7 @@ struct WorkspaceView: View {
             }
             ToolbarItemGroup {
                 if let tab = work.active, let branch = tab.currentBranch {
-                    Group {
-                        Button("Changes",systemImage:"square.and.pencil") { tab.openChanges() }.help("Changes and commit ⇧⌘G")
-                        Button("Branch",systemImage:"arrow.triangle.branch") { tab.present(.create(branch)) }.help("New branch ⇧⌘B")
-                        Button("Fetch",systemImage:"arrow.down.circle") { tab.fetchCurrent() }.help("Fetch ⇧⌘F")
-                        Button("Sync",systemImage:"arrow.up.arrow.down") { tab.reviewSync() }.help("Review pull or push ⇧⌘S")
-                    }.disabled(tab.slow)
+                    ToolbarActions(tab:tab,branch:branch).disabled(tab.slow)
                 }
                 Button { work.active?.refresh(force:true) } label: {
                     Label { Text("Refresh") } icon: { RefreshIcon(loading:work.active?.loading == true) }

@@ -78,6 +78,9 @@ struct HistoryFilter: Sendable {
     }
     @ObservationIgnored var activity: (head: String, refs: [Reference], times: [Int], sampled: Date)?
     var sheet: OperationSheet?
+    var remoteActivity: RemoteActivity?
+    var recentFetchBranch: String?
+    @ObservationIgnored var fetchExpiry: Task<Void,Never>?
     var busy: String? {
         didSet {
             guard (busy == nil) != (oldValue == nil) else { return }

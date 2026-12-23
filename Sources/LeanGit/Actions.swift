@@ -19,7 +19,7 @@ extension Session {
         error = nil
         notice = nil
         Task {
-            defer { busy = nil; refresh() }
+            defer { remoteActivity = nil; busy = nil; refresh() }
             do {
                 let value = try await Task.detached(priority:.userInitiated) { [repo] in try task(repo) }.value
                 then(value)
@@ -61,11 +61,22 @@ extension Session {
         return ref
     }
     func fetchCurrent() {
-        guard let branch = currentBranch else { return }
-        perform("Fetching…",{ try $0.fetch(branch) }) { self.notice = $0 }
+        guard busy == nil, let branch = currentBranch else { return }
+        remoteActivity = .fetch
+        perform("Fetching…",{ try $0.fetch(branch) }) { [self] message in
+            notice = message
+            // A manual fetch checks the whole remote. A sync preview only checks one tip.
+            recentFetchBranch = branch.name
+            fetchExpiry?.cancel()
+            fetchExpiry = Task { [weak self] in
+                do { try await Task.sleep(for:.seconds(900)) } catch { return }
+                self?.recentFetchBranch = nil
+            }
+        }
     }
     func reviewSync() {
-        guard let branch = currentBranch else { return }
+        guard busy == nil, let branch = currentBranch else { return }
+        remoteActivity = .sync
         perform("Checking upstream…",{ try $0.prepareSync(branch) }) { self.sheet = .sync($0) }
     }
     func requestSwitch(_ ref:Reference) {

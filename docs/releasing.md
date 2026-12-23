@@ -12,3 +12,5 @@ The ordinary source build is local. Distribution requires Xcode tools, a Develop
 The official bundle uses a signed feed at `https://github.com/mattivilola/lean-git/releases/latest/download/appcast.xml`. Each enclosure points to a specific release tag. Keep the latest release’s feed and ZIP together. Sparkle checks daily by default. Automatic downloads are optional. The first release establishes the feed. A full update installation can be proven only with a subsequent higher version.
 
 Forks should replace the app identity, signing account, public key and all feed and publication URLs. The release tooling is configured for this project.
+
+The notary upload uses the direct S3 endpoint. If the default profile differs from your existing Apple notary profile, export `NOTARY_KEYCHAIN_PROFILE` before running the release commands. After an interrupted upload, reconcile Apple's record and check the accepted archive SHA-256 against `submission.zip` before continuing.

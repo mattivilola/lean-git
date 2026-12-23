@@ -83,7 +83,7 @@ def notarize():
     if not ticket.exists():
         check(not submission.exists(),'Submission already staged without a receipt. Reconcile notary history before retrying.')
         run('ditto','-c','-k','--keepParent',APP,submission)
-        receipt=json.loads(read('xcrun','notarytool','submit',submission,*args))
+        receipt=json.loads(read('xcrun','notarytool','submit',submission,'--no-s3-acceleration',*args))
         check(receipt.get('id'),'No submission ID')
         ticket.write_text(json.dumps(receipt,indent=2))
     receipt=json.loads(ticket.read_text())
