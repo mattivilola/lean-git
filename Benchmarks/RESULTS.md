@@ -2,6 +2,19 @@
 
 Apple silicon, macOS 27.2.1, Swift 6.4 and Rust 1.98.1. Local development machine under variable load. These are engineering checks. Do not publish them as comparisons with other apps.
 
+## Merge & Push · development build after 0.7.2 · 23 December 2026
+
+Run `LEANGIT_BENCH_MERGE=1 LEANGIT_BENCH_GROUPS=10 swift test -c release --filter benchmarkMergeCheckout`. Use 90 groups for the larger test. Each group has 100 files sharing a 13 KiB blob. The source changes one existing file and adds 27. The test compares two destinations starting at the same commit, sparse first. An explicit hook directory selects the full checkout. The remote is a local bare repository. Timings cover confirmation through verified push and cleanup, excluding preview and fixture setup.
+
+| Destination | Method | Prepare | Cleanup | Total |
+|---|---|---:|---:|---:|
+| 1,001 files | Sparse | 0.69 s | 0.63 s | 5.51 s |
+| 1,001 files | Full | 53.06 s | 11.66 s | 68.44 s |
+| 9,001 files | Sparse | 0.49 s | 0.42 s | 3.52 s |
+| 9,001 files | Full | Timed out at 300 s | — | Incomplete |
+
+One sample per cell under variable system load. The large run used the initial implementation alongside three integration tests, and stopped when the full checkout timed out. The smaller paired run used the final implementation in isolation. Both completed methods produced the same tree and left staged, unstaged and untracked work intact. These runs show local filesystem costs on this machine. They do not predict network latency or typical speedups.
+
 ## 0.7.0 · seven synthetic repositories · 23 December 2026
 
 We ran the capture harness once per optimized development build, first 0.6.0 and then 0.7.0, on the same seven synthetic repositories with 335 commits each. Updates were off and the status bar was visible. A separate capture with an open menu was excluded. The app now reuses sidebar rows and waits for repository data before creating the split view on startup.

@@ -278,7 +278,11 @@ struct ActionSheet: View {
                     Text("\(item.plan.source.short) → \(item.plan.publication) · \(item.phase)").font(.headline)
                     Text(item.worktree).textSelection(.enabled)
                     if let id = item.commit { Text(id).font(.caption.monospaced()).textSelection(.enabled) }
-                    Text("Review the checkout and remote. Manual recovery leaves all commits and any unfinished work in place.")
+                    if item.sparse == true {
+                        Text("This temporary folder can look empty. Git kept the files in its index. Check the commit and remote before retrying.")
+                    } else {
+                        Text("Review the checkout and remote. Manual recovery leaves all commits and any unfinished work in place.")
+                    }
                     HStack {
                         Button("Show in Finder") { NSWorkspace.shared.selectFile(nil,inFileViewerRootedAtPath:item.worktree) }
                         if item.canRetry {

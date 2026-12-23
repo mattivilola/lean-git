@@ -5,7 +5,7 @@ import Synchronization
 public final class MergeProgress: Sendable {
     public enum Step: Sendable, Equatable {
         case compare, fetch, preview, confirmPreview
-        case recheck, checkout, merge, validate, checkRemote, push, verifyRemote, cleanup
+        case recheck, checkout, sparseCheckout, merge, validate, checkRemote, push, verifyRemote, cleanup
     }
     public struct Snapshot: Sendable {
         public let step: Step
@@ -54,7 +54,7 @@ public final class MergeProgress: Sendable {
         let state = history.withLock { $0 }
         let now = state.end ?? .now
         let current = state.starts.last?.step ?? steps[0]
-        let index = steps.firstIndex(of:current) ?? 0
+        let index = steps.firstIndex(of:current == .sparseCheckout ? .checkout : current) ?? 0
         let timings = zip(state.starts, state.starts.dropFirst().map(\.time) + [now]).map {
             (step:$0.0.step, duration:$0.0.time.duration(to:$0.1))
         }

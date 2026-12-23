@@ -14,6 +14,8 @@ public struct MergePlan: Codable, Sendable {
 public struct Integration: Codable, Sendable {
     public let plan: MergePlan
     public let worktree: String
+    // Absent in journals written before sparse integration.
+    public let sparse: Bool?
     public var commit: String?
     public var phase: String
     public var canRetry: Bool { commit != nil && ["merged","publishing","verified"].contains(phase) }
@@ -43,13 +45,15 @@ extension Repository {
         return String(fields[0])
     }
 
-    private func checkDestination(_ target:Reference, _ current:Reference) throws {
-        try ensureReady(current)
+    @discardableResult
+    private func checkDestination(_ target:Reference, _ current:Reference) throws -> Position {
+        let position = try ensureReady(current)
         if current == target {
             try requireState(try statusBytes().isEmpty,"Save or commit changes before merging into the current branch.")
         } else {
             try ensureFree(target)
         }
+        return position
     }
 
     /// Fetch only after a deliberate preview request. No branch or worktree is changed here.
@@ -101,16 +105,19 @@ extension Repository {
         return try store.locked {
             try requireState(try pendingIntegration(store) == nil,"Review the pending integration first.")
             try requireState(try remoteTip(plan) == plan.target.oid,"Remote changed. Refresh the comparison.")
-            try checkDestination(plan.target,plan.checkout)
+            let common = try checkDestination(plan.target,plan.checkout).paths[1]
             try validate([plan.source,plan.target])
+            let sparse = !plan.updatesCurrent && (try? sparseCandidate(plan.tree,common:common)) == true
             // Detached integration avoids taking ownership of a user's branch in a temporary worktree.
             let folder = store.checkout.appending(path:"merge-"+UUID().uuidString).path
             let temp = plan.updatesCurrent ? self : Repository(folder)
-            var item = Integration(plan:plan,worktree:temp.path,phase:"preparing")
+            var item = Integration(plan:plan,worktree:temp.path,sparse:sparse,phase:"preparing")
             try store.save(item,store.merge)
             if !plan.updatesCurrent {
-                progress?.begin(.checkout)
-                try action(["worktree","add","--detach","--",folder,plan.target.oid])
+                progress?.begin(sparse ? .sparseCheckout : .checkout)
+                let options = sparse ? ["--no-checkout"] : []
+                try action(["worktree","add","--detach"] + options + ["--",folder,plan.target.oid])
+                if sparse { try temp.initializeSparseIntegration(common:common,target:plan.target.oid) }
             }
             try checkDestination(plan.target,plan.checkout)
             try temp.ensureReady()
@@ -120,7 +127,11 @@ extension Repository {
             progress?.begin(.merge)
             item.phase = "merging"
             try store.save(item,store.merge)
-            try temp.action(["merge","--no-ff","--no-autostash","--no-overwrite-ignore","--no-edit",
+            if sparse {
+                try requireState(try temp.permitsSparseIntegration(common:common),
+                                 "Git settings changed. Inspect Recovery before merging.")
+            }
+            try temp.action((sparse ? Self.sparseOptions : []) + ["merge","--no-ff","--no-autostash","--no-overwrite-ignore","--no-edit",
                              "-m","Merge branch '\(plan.source.short)' into \(plan.target.short)",plan.source.oid])
             progress?.begin(.validate)
             let id = try temp.text(["rev-parse","HEAD"])

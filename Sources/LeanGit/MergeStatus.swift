@@ -9,6 +9,7 @@ extension MergeProgress.Step {
         case .preview: "Checking for conflicts"
         case .confirmPreview: "Verifying remote tip"
         case .recheck: "Rechecking remote and local branches"
+        case .sparseCheckout: "Preparing isolated Git index"
         case .checkout: "Preparing temporary checkout"
         case .merge: "Creating merge commit"
         case .validate: "Verifying local merge"
@@ -21,6 +22,7 @@ extension MergeProgress.Step {
 
     var detail: String {
         switch self {
+        case .sparseCheckout: "Git is preparing the merge without copying the full project. Your files stay in place."
         case .checkout: "Git is checking out the destination’s files separately so your working files stay in place."
         case .merge: "Git is merging the reviewed commits and running configured hooks."
         case .validate: "Checking the parents, file tree and working files against the preview."
