@@ -24,6 +24,15 @@ struct IncomingList: View {
                             Text(commit.date,format:.dateTime.month().day().hour().minute())
                         }.font(.caption).foregroundStyle(.secondary)
                     }.padding(.vertical,5).tag(commit.id)
+                        .contextMenu {
+                            Button("Show changes") { tab.select(commit,inComparison:true) }
+                            Button("Copy commit hash") { copyText(commit.id) }
+                            Button("Copy commit title") { copyText(commit.subject) }
+                            if let owner = tab.currentBranch, commit.parents.count <= 1 {
+                                Button("Cherry-pick on "+owner.short+"…") { tab.previewHistory(.pick,commit:commit.id) }
+                                    .disabled(tab.stale || tab.busy != nil)
+                            }
+                        }
                 }
             }.listStyle(.inset)
         }

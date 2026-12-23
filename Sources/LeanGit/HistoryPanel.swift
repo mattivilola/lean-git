@@ -2,9 +2,9 @@ import SwiftUI
 import GitCore
 
 extension Session {
-    func previewHistory(_ kind:LocalAction, target:Reference? = nil) {
+    func previewHistory(_ kind:LocalAction, target:Reference? = nil, commit:String? = nil) {
         guard let owner = currentBranch else { return }
-        let id = selection?.id
+        let id = commit ?? selection?.id
         perform("Preparing "+kind.rawValue.lowercased()+"…",{
             try $0.historyPlan(kind,owner:owner,target:target,commit:id)
         }) { self.sheet = .history($0) }

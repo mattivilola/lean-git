@@ -69,3 +69,23 @@ extension Repository {
         }
     }
 }
+
+/// Keep just the visible source tips, in inbox order. A changed tip must be
+/// rediscovered through the inbox instead of silently replacing a queued review.
+public struct ReviewQueue: Sendable {
+    private let target:Reference
+    private let sources:[Reference]
+    public init(target:Reference, sources:[Reference]) {
+        self.target = target
+        self.sources = sources
+    }
+    public func next(after review:Comparison, marks:ReviewLedger, in graph:Snapshot) -> Reference? {
+        guard target == review.target, graph.branch(named:target.name) == target,
+              let index = sources.firstIndex(of:review.source) else { return nil }
+        for offset in 1..<sources.count {
+            let item = sources[(index+offset) % sources.count]
+            if graph.branch(named:item.name) == item, marks.state(item,into:target) != .reviewed { return item }
+        }
+        return nil
+    }
+}

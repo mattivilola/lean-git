@@ -11,17 +11,28 @@ extension Session {
         } else { ledger = ReviewLedger() }
     }
 
-    func setReviewed(_ review:Comparison, _ value:Bool) {
+    func nextUnread(_ review:Comparison) -> Reference? {
+        guard let ledger, let snapshot else { return nil }
+        return reviewQueue?.next(after:review,marks:ledger,in:snapshot)
+    }
+
+    func setReviewed(_ review:Comparison, _ value:Bool, advance:Bool = false) {
         guard !stale, !reviewMismatch, !reading, review.count > 0,
               comparison?.source == review.source, comparison?.target == review.target else { return }
         perform("Checking reviewed tips…",{ repo in
             try repo.validate([review.source,review.target])
         }) { [self] _ in
+            guard comparison?.source == review.source, comparison?.target == review.target,
+                  !reviewMismatch, !stale else { return }
             loadLedger()
             ledger?.record(review,reviewed:value)
             if ProcessInfo.processInfo.environment["LEANGIT_FIXTURES"] == nil,
                let ledger, let data = try? JSONEncoder().encode(ledger) {
                 UserDefaults.standard.set(data,forKey:"reviews."+repo.path)
+            }
+            if advance, let next = nextUnread(review) {
+                source = next.name
+                compare(remember:false,queue:reviewQueue)
             }
         }
     }
@@ -34,11 +45,8 @@ extension Session {
 }
 
 struct ReviewInbox:View {
-    let tab:Session
+    @Bindable var tab:Session
     @State private var destination:String
-    @State private var all = false
-    @State private var reviewed = false
-    @State private var query = ""
     @State private var entries:[InboxBranch]?
     @State private var failure:String?
     @State private var reload = 0
@@ -55,7 +63,7 @@ struct ReviewInbox:View {
     }
 
     private var target:Reference? { tab.snapshot?.branch(named:destination) }
-    private func open(_ item:InboxBranch, _ target:Reference) {
+    private func open(_ item:InboxBranch, _ target:Reference, _ visible:[InboxBranch]) {
         guard tab.snapshot?.branch(named:item.source.name) == item.source, self.target == target else {
             failure = "Branches changed. Refresh the inbox to review the latest work."
             return
@@ -64,7 +72,7 @@ struct ReviewInbox:View {
         tab.inboxDestination = target.name
         tab.source = item.source.name
         tab.destination = target.name
-        tab.compare(remember:false)
+        tab.compare(remember:false,queue:ReviewQueue(target:target,sources:visible.map(\.source)))
     }
 
     var body:some View {
@@ -81,14 +89,14 @@ struct ReviewInbox:View {
                 Text("Review into").foregroundStyle(.secondary)
                 BranchPicker(tab:tab,ref:target,placeholder:"Destination",choice:$destination)
                 Spacer()
-                Picker("Scope",selection:$all) {
+                Picker("Scope",selection:$tab.inboxAll) {
                     Text("Agents").tag(false)
                     Text("All branches").tag(true)
                 }.labelsHidden().pickerStyle(.segmented).fixedSize()
             }
             HStack {
-                TextField("Filter branches or commit titles",text:$query).textFieldStyle(.roundedBorder)
-                Toggle("Include reviewed",isOn:$reviewed)
+                TextField("Filter branches or commit titles",text:$tab.inboxQuery).textFieldStyle(.roundedBorder)
+                Toggle("Include reviewed",isOn:$tab.includeReviewed)
             }
             Divider()
             if let target {
@@ -103,7 +111,7 @@ struct ReviewInbox:View {
                 ContentUnavailableView("Choose a destination",systemImage:"arrow.triangle.branch")
             }
             Divider()
-            Text(all ? "Local and remote-tracking branches with unmerged commits. Fetch to update remote tips." :
+            Text(tab.inboxAll ? "Local and remote-tracking branches with unmerged commits. Fetch to update remote tips." :
                     "Includes agent/, agents/, co/, codex/, claude/ and other linked worktrees. Uses local Git data.")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(18).frame(width:680,height:510)
@@ -121,9 +129,10 @@ struct ReviewInbox:View {
     }
 
     @ViewBuilder private func results(_ entries:[InboxBranch],_ target:Reference) -> some View {
+        let query = tab.inboxQuery
         let ledger = tab.ledger ?? ReviewLedger()
         let visible = entries.filter {
-            (all || $0.agent) && (reviewed || ledger.state($0.source,into:target) != .reviewed) &&
+            (tab.inboxAll || $0.agent) && (tab.includeReviewed || ledger.state($0.source,into:target) != .reviewed) &&
             (query.isEmpty || $0.source.matches(query) || $0.subject.localizedCaseInsensitiveContains(query))
         }
         if visible.isEmpty {
@@ -132,7 +141,7 @@ struct ReviewInbox:View {
         } else {
             List(visible) { item in
                 let state = ledger.state(item.source,into:target)
-                Button { open(item,target) } label: {
+                Button { open(item,target,visible) } label: {
                     HStack(spacing:10) {
                         Image(systemName:item.linked ? "folder" : item.source.remote ? "cloud" : "arrow.triangle.branch")
                             .foregroundStyle(.secondary).frame(width:20)

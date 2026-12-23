@@ -148,12 +148,13 @@ public struct Snapshot: Sendable {
         try Task.checkCancellation()
         let remote = remotes.rows(expanded:[],query:query)
         try Task.checkCancellation()
-        return BranchMatches(query:query,locals:local,remotes:remote,
+        return BranchMatches(generation:generation,query:query,locals:local,remotes:remote,
                              tags:query.isEmpty ? tags : tags.filter { $0.matches(query) })
     }
 }
 
 public struct BranchMatches: Sendable {
+    public let generation:UUID
     public let query:String
     public let locals, remotes:[BranchFolders.Row]
     public let tags:[Reference]

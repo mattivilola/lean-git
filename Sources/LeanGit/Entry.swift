@@ -117,15 +117,23 @@ struct WorkspaceView: View {
             if let tab = work.active {
                 tabs
                 Divider()
-                HSplitView {
-                    if sidebar { Sidebar(tab:tab,work:work).frame(minWidth:172,idealWidth:212,maxWidth:238) }
-                    if tab.changesOpen {
-                        ChangesPanel(tab:tab).id(tab.id).frame(minWidth:651,maxWidth:.infinity)
-                    } else {
-                        History(split:$split,tab:tab).frame(minWidth:445,maxWidth:.infinity)
-                        if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
-                    }
-                }.sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
+                if tab.snapshot == nil && tab.error == nil && tab.loading {
+                    // Avoid constructing an empty split view, inspector and toolbar of
+                    // branch pickers just to replace them on the first Git result.
+                    DelayedProgress(label:"Opening repository…")
+                        .frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else {
+                    HSplitView {
+                        if sidebar { Sidebar(tab:tab,work:work).frame(minWidth:172,idealWidth:212,maxWidth:238) }
+                        if tab.changesOpen {
+                            ChangesPanel(tab:tab).id(tab.id).frame(minWidth:651,maxWidth:.infinity)
+                        } else {
+                            History(split:$split,tab:tab).frame(minWidth:445,maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+                            if inspector { Details(tab:tab).frame(minWidth:260,idealWidth:308,maxWidth:328) }
+                        }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+                    .sheet(item:Bindable(tab).sheet) { purpose in ActionSheet(tab:tab,purpose:purpose) }
+                }
                 if showStatusBar {
                     Divider()
                     StatusBar(tab:tab)
@@ -209,10 +217,6 @@ struct WorkspaceView: View {
 struct Sidebar: View {
     @Bindable var tab: Session
     let work: Workspace
-    @State private var showRemote = false
-    @State private var showTags = false
-    @State private var showLocal = true
-    @State private var showTrees = true
     var body: some View {
         VStack(spacing:0) {
             Button { tab.openInbox() } label: {
@@ -225,19 +229,9 @@ struct Sidebar: View {
                 .disabled(tab.snapshot == nil || tab.slow)
             TextField("Filter branches and tags",text:$tab.filter).textFieldStyle(.roundedBorder).padding(10)
             if let snapshot = tab.snapshot {
-                List {
-                    outline("Local",snapshot.locals,tab.branchMatches?.locals,snapshot.localCount,$showLocal)
-                    DisclosureGroup(isExpanded:$showTrees) {
-                        ForEach(snapshot.trees) { tree in
-                            Button { work.open(tree.path) } label: {
-                                Label(tree.label,systemImage:tree == snapshot.current ? "folder.fill" : "folder")
-                                    .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                            }.buttonStyle(.plain).help(tree.path)
-                        }
-                    } label: { title("Worktrees",snapshot.trees.count) }
-                    outline("Remotes",snapshot.remotes,tab.branchMatches?.remotes,snapshot.branches.count-snapshot.localCount,$showRemote)
-                    tags(snapshot.tags)
-                }.listStyle(.sidebar)
+                SidebarTable(tab:tab,work:work,snapshot:snapshot,layout:tab.sidebar,expanded:tab.expanded,
+                             matches:tab.branchMatches,tracking:tab.working.badge?.tracking,
+                             saved:Set(tab.saves.map { $0.branch.name }))
             } else { Spacer() }
             Divider()
             if tab.paused {
@@ -254,92 +248,6 @@ struct Sidebar: View {
             }
         }.background(.background.secondary)
     }
-    func title(_ name:String,_ count:Int) -> some View {
-        HStack { Text(name).fontWeight(.semibold); Spacer(); Text("\(count)").monospacedDigit().foregroundStyle(.secondary) }
-    }
-    func outline(_ name:String,_ folders:BranchFolders,_ matches:[BranchFolders.Row]?,_ total:Int,_ expanded:Binding<Bool>) -> some View {
-        let filtering = tab.branchMatches != nil
-        let rows = matches ?? (expanded.wrappedValue ? folders.rows(expanded:tab.expanded,query:"") : [])
-        return DisclosureGroup(isExpanded:filtering ? .constant(true) : expanded) {
-            ForEach(rows) { row in
-                Group {
-                    if let ref = row.ref {
-                        branch(ref,row.title)
-                    } else {
-                        let open = filtering || tab.expanded.contains(row.id)
-                        Button { tab.toggleFolder(row.id) } label: {
-                            HStack(spacing:6) {
-                                Image(systemName:open ? "chevron.down" : "chevron.right").font(.caption2).frame(width:9)
-                                Image(systemName:open ? "folder.fill" : "folder")
-                                Text(row.title).lineLimit(1).truncationMode(.middle)
-                                Spacer()
-                                Text("\(row.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            }.padding(.vertical,3).contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(filtering).accessibilityValue(open ? "Expanded" : "Collapsed")
-                    }
-                }.padding(.leading,CGFloat(min(5,row.depth)*12))
-            }
-        } label: { title(name,filtering ? rows.filter { $0.ref != nil }.count : total) }
-    }
-    func tags(_ refs:[Reference]) -> some View {
-        let filtering = tab.branchMatches != nil
-        let matches = tab.branchMatches?.tags ?? refs
-        return DisclosureGroup(isExpanded:filtering ? .constant(true) : $showTags) {
-            if showTags || filtering {
-                ForEach(matches) { ref in branch(ref,ref.short) }
-            }
-        } label: { title("Tags",matches.count) }
-    }
-    func branch(_ ref:Reference,_ label:String) -> some View {
-        let current = tab.snapshot?.current.branch == ref.name
-        return HStack {
-                    Button { tab.reveal(ref) } label: {
-                        HStack {
-                        Image(systemName:current ? "checkmark.circle.fill" : ref.tag ? "tag" : "arrow.triangle.branch")
-                            .foregroundStyle(current ? LeanBrand.accent : .secondary)
-                        Text(label).lineLimit(1).truncationMode(.middle).fontWeight(current ? .semibold : .regular)
-                        Spacer()
-                        if current { WorkBadge(badge:tab.working.badge,files:false) }
-                        if tab.saves.contains(where: { $0.branch.name == ref.name }) {
-                            Image(systemName:"tray.full").help("Saved work")
-                        }
-                        }.padding(.vertical,3).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    if !current, let target = tab.reviewTarget(ref) {
-                        let label = "Review "+ref.short+" against "+target.short
-                        Button(label,systemImage:"eye") { tab.review(ref) }
-                            .buttonStyle(.borderless).labelStyle(.iconOnly).help(label)
-                    }
-                    if ref.local && !current {
-                            Button("Switch",systemImage:"arrow.right.circle") {
-                                if let tree = tab.snapshot?.trees.first(where: { $0.branch == ref.name }) {
-                                    work.open(tree.path)
-                                } else { tab.requestSwitch(ref) }
-                            }.labelStyle(.iconOnly).buttonStyle(.borderless).help("Switch to "+ref.short)
-                        }
-                }.help(ref.name)
-                    .contextMenu {
-                        if !current, let target = tab.reviewTarget(ref) {
-                            Button("Review against "+target.short) { tab.review(ref) }
-                        }
-                        if ref.local && !current {
-                            Button("Switch to "+ref.short+"…") { tab.requestSwitch(ref) }
-                        }
-                        if !current, !ref.tag, let owner = tab.currentBranch {
-                            Button("Rebase "+owner.short+" onto "+ref.short+"…") { tab.previewHistory(.rebase,target:ref) }
-                            Button("Merge "+ref.short+" into "+owner.short+" locally…") { tab.previewHistory(.merge,target:ref) }
-                        }
-                        if ref.local, let to = tab.targetRef, to.local, to != ref {
-                            Button("Merge & Push into "+to.short+"…") { tab.mergePreview(ref,to) }
-                        }
-                    }
-                    .draggable(tab.id.uuidString+"|"+ref.name)
-                    .dropDestination(for:String.self) { items,_ in
-                        guard let item = items.first else { return false }
-                        return tab.dropBranch(item,on:ref)
-                    }
-    }
-
 }
 
 /// Operation state, errors and recovery, shared by History and Changes.
@@ -420,13 +328,13 @@ struct History: View {
                 }.padding(.horizontal,13).frame(height:39)
                 Divider()
                 if let review = tab.comparison, tab.file == nil {
-                    IncomingList(tab:tab,review:review)
+                    IncomingList(tab:tab,review:review).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
                 } else if snapshot.commits.isEmpty {
                     ContentUnavailableView("No commits yet",systemImage:"clock")
                 } else if split, let file = tab.file {
                     SplitPatch(tab:tab).id(file.id)
                 } else {
-                    Rows(tab:tab,snapshot:tab.historyFilter?.snapshot ?? snapshot,query:tab.historyFilter?.query ?? "",
+                    Rows(tab:tab,tracking:tab.working.badge?.tracking,snapshot:tab.historyFilter?.snapshot ?? snapshot,query:tab.historyFilter?.query ?? "",
                          matches:tab.historyFilter?.indexes,selected:tab.selection?.id,file:tab.file,lines:tab.patch)
                         .overlay { if tab.file != nil && tab.patch.isEmpty { DelayedProgress() } }
                 }
@@ -443,10 +351,25 @@ struct History: View {
                                 tab.setReviewed(review,!reviewed)
                             }.disabled(tab.stale || tab.reading || tab.busy != nil)
                         }
+                        if !tab.reviewMismatch, !tab.stale, review.count > 0,
+                           tab.ledger?.state(review.source,into:review.target) != .reviewed,
+                           let next = tab.nextUnread(review) {
+                            Button("Mark & Next") { tab.setReviewed(review,true,advance:true) }
+                                .disabled(tab.reading || tab.busy != nil)
+                                .help("Mark reviewed and open "+next.short)
+                        }
                         Button("Inbox",systemImage:"tray") { tab.inboxDestination = review.target.name; tab.openInbox() }
                     } else if tab.file == nil {
                         Button("Jump to HEAD") { if let c = snapshot.commits.first(where: { $0.id == snapshot.current.oid }) { tab.search = ""; tab.select(c) } }
                         Spacer()
+                        if let tracking = tab.working.badge?.tracking, tracking.behind > 0,
+                           let upstream = snapshot.upstream(tracking), let owner = tab.currentBranch, upstream != owner {
+                            Button("Review ↓"+String(tracking.behind)+" from "+upstream.short) {
+                                tab.source = upstream.name
+                                tab.destination = owner.name
+                                tab.compare(remember:false)
+                            }.lineLimit(1).truncationMode(.middle).help("Review incoming commits from "+upstream.short)
+                        }
                         if snapshot.commits.count == tab.limit && tab.limit < 10000 {
                             Button("Load older commits") { tab.limit = min(tab.limit * 3,10000); tab.refresh() }
                         }

@@ -3,10 +3,11 @@ import SwiftUI
 import GitCore
 
 enum OperationSheet: Identifiable {
+    case branchActions(Reference,Reference)
     case merge(MergePlan), checkout(SwitchPlan), recovery, create(Reference), sync(SyncPlan)
     case history(HistoryPlan), resolution, inbox, inspect(String,String)
     var id: String {
-        switch self { case .merge: "merge"; case .checkout: "switch"; case .recovery: "recovery"; case .create: "create"; case .sync: "sync"; case .history: "history"; case .resolution: "resolution"; case .inbox: "inbox"; case .inspect: "inspect" }
+        switch self { case .branchActions: "branchActions"; case .merge: "merge"; case .checkout: "switch"; case .recovery: "recovery"; case .create: "create"; case .sync: "sync"; case .history: "history"; case .resolution: "resolution"; case .inbox: "inbox"; case .inspect: "inspect" }
     }
 }
 
@@ -54,13 +55,6 @@ extension Session {
         destination = to.name
         perform("Checking the remote and merge result…",{ try $0.prepareMerge(from,into:to) }) { [self] in sheet = .merge($0) }
     }
-    func dropBranch(_ token: String, on to:Reference) -> Bool {
-        guard token.hasPrefix(id.uuidString+"|"),
-              let from = branches.first(where: { id.uuidString+"|"+$0.name == token && $0.local }),
-              to.local, from != to else { return false }
-        mergePreview(from,to)
-        return true
-    }
     var currentBranch: Reference? {
         guard let current = snapshot?.current else { return nil }
         guard let name = current.branch, let ref = snapshot?.branch(named:name), ref.oid == current.oid else { return nil }
@@ -102,6 +96,37 @@ struct ActionSheet: View {
             }
             Divider()
             switch purpose {
+            case let .branchActions(from,to):
+                Text(from.short+" → "+to.short).font(.title2.bold()).lineLimit(2)
+                let valid = tab.snapshot?.branch(named:from.name) == from && tab.snapshot?.branch(named:to.name) == to
+                if !valid { Text("A branch moved. Close this sheet and drag again.").foregroundStyle(.orange) }
+                VStack(alignment:.leading,spacing:10) {
+                    Button("Compare changes") {
+                        tab.sheet = nil
+                        tab.source = from.name
+                        tab.destination = to.name
+                        tab.compare()
+                    }
+                    Button("Merge & Push "+from.short+" into "+to.short+"…") {
+                        tab.sheet = nil
+                        tab.mergePreview(from,to)
+                    }
+                    if tab.currentBranch == to {
+                        Button("Merge "+from.short+" into "+to.short+" locally…") {
+                            tab.sheet = nil
+                            tab.previewHistory(.merge,target:from)
+                        }
+                    }
+                    Button("Rebase "+from.short+" onto "+to.short+"…") {
+                        tab.sheet = nil
+                        tab.previewHistory(.rebase,target:to)
+                    }.disabled(tab.currentBranch != from)
+                    if tab.currentBranch != from {
+                        Text("Check out "+from.short+" first to rebase it.").foregroundStyle(.secondary)
+                    }
+                }.disabled(!valid)
+                Divider()
+                HStack { cancel; Spacer(); Text("Review the preview before confirming.").foregroundStyle(.secondary) }
             case .merge(let plan): merge(plan)
             case .checkout(let plan): checkout(plan)
             case .recovery: recovery

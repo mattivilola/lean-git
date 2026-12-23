@@ -10,11 +10,7 @@ struct WorkBadge: View {
     private var count: Int { files ? badge?.files ?? 0 : 0 }
     private var conflicts: Bool { files && badge?.conflicts == true }
     private var upstream: Tracking? { tracking ? badge?.tracking : nil }
-    private var arrows: String {
-        guard let upstream else { return "" }
-        return [upstream.ahead > 0 ? "↑\(upstream.ahead)" : "",upstream.behind > 0 ? "↓\(upstream.behind)" : ""]
-            .filter { !$0.isEmpty }.joined(separator:" ")
-    }
+    private var arrows: String { upstream?.arrows ?? "" }
     private var words: String {
         var parts = [String]()
         if count > 0 { parts.append("\(count) uncommitted "+(count == 1 ? "file" : "files")) }

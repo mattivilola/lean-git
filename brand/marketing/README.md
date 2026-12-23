@@ -21,4 +21,4 @@ The outlined lettering follows the Lean Term Core Text recipe at 32 points with 
 
 Run `python3 brand/marketing/export.py` from the project root to regenerate the checked-in sizes, self-contained SVGs, ICNS and SHA-256 manifest. This requires ImageMagick. An ordinary Swift build uses the checked-in ICNS only. The screenshots use local synthetic repositories and can be recreated with `./script/build_and_run.sh --capture`. Review captures before replacing any marketing screenshots.
 
-Use [leangit.com](https://leangit.com) as the destination for X posts. Use only synthetic repository captures. The 0.6.0 gallery shows the agent inbox, incoming commit list, in-window staging and aligned conflict choices. The conflict example starts from an externally initiated merge.
+Use [leangit.com](https://leangit.com) as the destination for X posts. Use only synthetic repository captures. The 0.7.0 history, branch review and diff screenshots show the updated sidebar and tracking icons. The 0.6.0 screenshots cover the inbox, in-window staging and aligned conflict choices. The conflict example starts from an externally initiated merge.

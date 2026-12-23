@@ -1,8 +1,24 @@
-# First measurements · 22 December 2026
+# Engineering measurements
 
 Apple silicon, macOS 27.2.1, Swift 6.4 and Rust 1.98.1. Local development machine under variable load. These are engineering checks. Do not publish them as comparisons with other apps.
 
-## 0.6.0 · seven synthetic repositories
+## 0.7.0 · seven synthetic repositories · 23 December 2026
+
+We ran the capture harness once per optimized development build, first 0.6.0 and then 0.7.0, on the same seven synthetic repositories with 335 commits each. Updates were off and the status bar was visible. A separate capture with an open menu was excluded. The app now reuses sidebar rows and waits for repository data before creating the split view on startup.
+
+| Metric | 0.6.0 | 0.7.0 |
+|---|---:|---:|
+| Workspace initialization to first files | 587.5 ms | 563.4 ms |
+| App footprint after one repository and screenshots | 75.2 MB | 74.7 MB |
+| Scroll and display calls, median / p95 (75 calls) | 2.22 / 2.89 ms | 1.28 / 1.83 ms |
+| Warm tab switches, median / p95 (30 switches) | 74.33 / 91.11 ms | 94.39 / 113.94 ms |
+| Slowest warm switch | 91.93 ms | 254.26 ms |
+| App footprint after switching among seven tabs | 79.3 MB | 79.8 MB |
+| Quiet CPU over 30 seconds, percent of one core | 0.144% | 0.174% |
+
+First files are sampled every 100 ms and exclude process startup. The 24 ms difference is smaller than the sampling interval. Memory and CPU cover only the app process, excluding Git. Footprint changed by at most 0.5 MB in this pair. Warm switches end when the correct cached table appears, before background revalidation. They took 20 ms longer at the median and warrant further profiling. A single pair under variable load cannot establish a general speedup or a sustained CPU change.
+
+## 0.6.0 · seven synthetic repositories · 22 December 2026
 
 One optimized development run of `make capture` with the same seven local repositories, 335 commits each. Updates were off and the status bar was visible. Launch starts at workspace initialization and excludes process startup. A warm switch ends at the correct cached table, before background revalidation. Memory and CPU describe the app process only. CPU is a percentage of one core.
 

@@ -26,11 +26,17 @@ Drag a repository tab to the left or right half of another tab to insert it befo
 
 Local and remote branches use collapsible folders. For example, `feature/editor/selection` appears under **feature → editor**. Each remote has its own folder. The sidebar remembers expanded folders per checkout and reveals the current branch on open. Filter by any part of the full branch name to search inside closed folders. Use the searchable source and destination pickers to compare branches without opening the whole tree.
 
+## Branches and history
+
+The graph uses a laptop for a local branch, a cloud for a remote-tracking branch and a check for HEAD. The current branch shows its ahead (↑) and behind (↓) counts. A remote tip marked **+6** has six commits to review. The dot separator in **name · +2** indicates two additional labels on the same commit. Hover to see all names. Fetch to update the local view of the remote, then choose **Review ↓6** to inspect the incoming commits without pulling, even outside the loaded rows.
+
+Right-click a commit to inspect or copy it, or preview cherry-pick or revert for an ordinary commit. Right-click a branch to reveal, review or switch it. Drag **Local**, **Worktrees**, **Remotes** or **Tags** onto another heading to reorder sections, or right-click a heading to move it. Each checkout remembers its layout and which sections were open.
+
 ## Agent review inbox
 
 Open **Review inbox** (⇧⌘I) in a repository and check **Review into**. The inbox lists unmerged branches by most recent commit, even outside the loaded graph. **Agents** includes `agent/`, `agents/`, `co/`, `codex/`, `claude/` and branches checked out in other linked worktrees. Choose **All branches** for other naming conventions. Type part of a branch name or its latest commit subject to narrow the list.
 
-Select a branch to see the incoming commits and combined changes. Opening it leaves it unread. Choose **Mark reviewed** when you are done, then **Inbox** to review the next branch. A different source tip appears as **Updated**, including after a rebase. **Include reviewed** shows completed reviews and lets you reopen one to **Mark unread**. The last 1,024 marks are local to this checkout and Mac, keyed by source and destination branch names. Advancing the destination alone keeps the mark. Review is independent of merge and push.
+Select a branch to see the incoming commits and combined changes. Opening it leaves it unread. Choose **Mark reviewed** when you are done. If another unread branch is waiting, **Mark & Next** validates the current tips and opens the next unread review from your filtered list. It wraps to the top and skips missing or changed tips. Reopen **Inbox** to refresh the list. Your search, scope and Include reviewed setting stay with the tab for this session. A different source tip appears as **Updated**, including after a rebase. **Include reviewed** shows completed reviews and lets you reopen one to **Mark unread**. The last 1,024 marks are local to this checkout and Mac, keyed by source and destination branch names. Advancing the destination alone keeps the mark. Review is independent of merge and push.
 
 The inbox uses local branches and remote-tracking refs. Fetch first if needed. Matching local and remote tips with the same branch name appear once. A branch disappears when Git can reach its tip from the destination. Squash merges may still appear.
 
@@ -40,7 +46,7 @@ The inbox uses local branches and remote-tracking refs. Fetch first if needed. M
 
 1. Open one or more local repositories with **⌘O**. Switch tabs with **⌘1–9** or **⌘P**. Click a branch to reveal its latest commit without switching branches.
 2. Click the **eye** beside another local or remote-tracking branch. Review its committed work against your current branch without switching or fetching. To remember another destination for this source, choose it and click **Compare**. The center lists up to 300 incoming commits, with the full count. The inspector shows the combined changes since the common ancestor. Select a commit to inspect it, choose **All files** to return or **Done** to leave the review. Refresh if a tip moves.
-3. Drag a local branch onto another in the sidebar or graph, or choose **Merge & Push…**. Check the named remote, exact commits and resulting files. The preview fetches the destination. Dropping alone never publishes anything.
+3. Drag a local branch onto another in the sidebar or between unambiguous graph rows. Choose **Compare** or **Merge & Push…**. You can also preview a local merge when the destination is checked out, or a rebase when the source is checked out. Check the named remote, exact commits and resulting files. The preview fetches the destination. Dropping alone never publishes anything.
 4. Confirm **Merge & Push**. For example, dragging `staging` onto `master` creates a two-parent merge commit even when a fast-forward is possible. Only the resulting master commit is pushed. Staging and its local edits stay in place.
 
 ![Committed file diff in Lean Git](brand/marketing/screenshots/diff.png)

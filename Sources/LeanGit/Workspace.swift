@@ -104,6 +104,10 @@ struct HistoryFilter: Sendable {
     var comparison: Comparison?
     var ledger: ReviewLedger?
     var inboxDestination:String?
+    var inboxQuery = ""
+    var inboxAll = false
+    var includeReviewed = false
+    var reviewQueue:ReviewQueue?
     private var reviewTargets: [String:String] = [:]
     func reviewTarget(_ ref:Reference) -> Reference? {
         snapshot?.reviewTarget(for:ref, remembered:reviewTargets[ref.name])
@@ -144,6 +148,12 @@ struct HistoryFilter: Sendable {
     var error: String?
     var filter = "" { didSet { if filter != oldValue { filterBranches() } } }
     private(set) var branchMatches: BranchMatches?
+    var sidebar = SidebarLayout() {
+        didSet {
+            guard sidebar != oldValue, ProcessInfo.processInfo.environment["LEANGIT_FIXTURES"] == nil else { return }
+            sidebar.save(checkout:repo.path)
+        }
+    }
     var expanded: Set<String> = []
     private var drafts = [String:String]()
     var draft:String {
@@ -191,6 +201,9 @@ struct HistoryFilter: Sendable {
     typealias FileRead = Task<[Change],Error>
     init(path: String) {
         repo = Repository(path)
+        if ProcessInfo.processInfo.environment["LEANGIT_FIXTURES"] == nil {
+            sidebar = SidebarLayout(checkout:repo.path)
+        }
         expanded = Set(UserDefaults.standard.stringArray(forKey:"folders."+repo.path) ?? [])
         reviewTargets = UserDefaults.standard.dictionary(forKey:"reviewTargets."+repo.path) as? [String:String] ?? [:]
         destination = UserDefaults.standard.string(forKey: "target."+repo.path) ?? ""
@@ -357,7 +370,7 @@ struct HistoryFilter: Sendable {
         reviewJob?.cancel()
         closePatch()
         error = nil
-        if !keepingComparison { stale = false; comparison = nil }
+        if !keepingComparison { stale = false; comparison = nil; reviewQueue = nil }
     }
     func select(_ commit: Commit, inComparison:Bool = false, prefetched:FileRead? = nil) {
         let now = ContinuousClock.now
@@ -413,7 +426,7 @@ struct HistoryFilter: Sendable {
             }
         }
     }
-    func compare(remember:Bool = true) {
+    func compare(remember:Bool = true, queue:ReviewQueue? = nil) {
         guard canCompare, let from = selectedRef, let to = targetRef else { return }
         changesOpen = false
         startReview()
@@ -435,6 +448,7 @@ struct HistoryFilter: Sendable {
                     }
                 }
                 loadLedger()
+                reviewQueue = queue
                 comparison = review
                 changes = review.files
                 stale = review.outdated(in: snapshot?.refs ?? [])

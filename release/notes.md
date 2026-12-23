@@ -1,8 +1,9 @@
-Lean Git 0.6.0 adds a review inbox for agent branches and linked worktrees.
+Lean Git 0.7.0 makes it easier to see what’s waiting upstream and review work across branches.
 
-- Press ⇧⌘I to see unmerged branches for your destination. Filter by branch or commit title, switch to All branches, or open a review without changing checkouts. Fetch first for newer remote work.
-- Choose Mark reviewed to clear a tip from the inbox. New commits and rebased tips return as Updated. Review marks stay on this Mac and never publish anything.
-- Review both sides of a text conflict in one scrolling view with highlighted differences. Move between blocks with ⌥⌘↑ and ⌥⌘↓. Choose left, right or both with ⌥⌘1, ⌥⌘2 or ⌥⌘3. Undo and check the result before staging.
-- The first file list now loads while the window opens. Lean Git avoids a duplicate repository refresh on initial activation.
+- See local and remote tips in the graph, even when several agent branches point to the same commit. Choose Review in the history footer to inspect incoming commits without pulling.
+- Drag one local branch onto another to compare, preview Merge & Push, or rebase the current branch onto the destination. Dropping alone leaves your repository untouched.
+- Right-click a branch or commit for actions on that exact item. Drag sidebar headings to reorder them. Lean Git remembers the layout and open sections for each checkout.
+- Choose Mark & Next to continue through your filtered review inbox. Empty comparisons keep the tabs and panes in place.
+- Lean Git reuses visible sidebar rows and skips building empty panes while the first repository loads.
 
 Requires an Apple silicon Mac, macOS 26 or later and Git. [Guide](https://leangit.com/guide/) · [Recovery](https://github.com/mattivilola/lean-git/blob/main/docs/recovery.md)
