@@ -28,7 +28,7 @@ Local and remote branches use collapsible folders. For example, `feature/editor/
 
 ## Toolbar indicators
 
-**Changes** counts modified files and flags conflicts. **Sync** shows incoming (↓) and outgoing (↑) commits from local tracking data. Both arrows turn orange when the histories diverge. Hover for full counts and click for a fresh remote preview before confirming any pull or push.
+**Changes** counts modified files and flags conflicts. **Sync** shows incoming (↓) and outgoing (↑) commits from local tracking data. Both arrows turn orange when the histories diverge. Click **Sync** to check the remote. If your working tree is clean and your configured upstream is only ahead, Lean Git fast-forwards immediately. Pushes and upstream setup still require review. Press Return to confirm or Escape to cancel. Right-click the current branch and choose **Review pull or push…** to preview even a clean pull.
 
 A blue dot on **Fetch** means you haven’t fetched for this tracked branch in this tab in the last 15 minutes. It’s a reminder to check. Only a remote check can tell you whether new commits are available. The toolbar never polls the network.
 
@@ -80,12 +80,16 @@ For a paused operation, choose **Repository → Resolve & Continue**. The sides 
 | Changes & Commit | ⇧⌘G | Show staged and unstaged files, including untracked files, in the main window |
 | New Branch | ⇧⌘B | Create a local branch at the current commit without switching |
 | Fetch | ⇧⌘F | Refresh remote-tracking branches without pruning |
-| Pull or Push | ⇧⌘S | Review the destination, exact tip IDs and incoming or outgoing commits |
+| Sync | ⇧⌘S | Fast-forward clean incoming changes or open the sync review |
 | Resolve & Continue | ⇧⌘R | Review conflicts and resume a recognized local operation |
 | Refresh | ⌘R | Read local history and branches again |
 | Find commits | ⌘F | Search loaded commits by subject, author or commit ID |
 | Review then commit | ⌘↩ | In Changes, show the staged patch, then press again to commit it |
 | Back to History | Esc | Leave Changes, or close an open history patch |
+
+Choose **View Changes** above the history graph or press **⇧⌘G** to see uncommitted files. If edits block a pull, **View Changes** is the default action in the sync sheet. Review your edits, then run Sync again when ready.
+
+**Discard Hunk…** reverses one text hunk. **Discard File…** removes all unstaged edits to the selected file. Both require confirmation and leave staged changes intact. To discard a staged edit, unstage it first and review the resulting diff. For deleted files, **Restore File…** brings back the indexed version. Discarding a new file moves it into recovery. These actions require a supported preview. Use **Discarded Files** to open this checkout’s recovery folder in Finder. Lean Git keeps the previous file under its original relative path in a separate folder for each discard, in Application Support. Copies stay on your Mac until you remove them.
 
 Changes opens in the main window and updates itself as files and the index change. Select a file to inspect it. Stage or unstage the file, use **Stage Hunk** in the patch or click the plus or minus beside a changed line. **Stage All** and **Unstage All** move a whole list. Select several files with ⌘-click or ⇧-click to move them together. After staging, Lean Git moves on to the next change. Replacements have a removal and an addition. Check both. **Review Staged** shows what goes into the next commit. Even if a patch is visible on open or reload, press **⌘Return** once to review and again to commit. Type a message and choose **Commit Staged**. The clock menu beside the draft lets you reuse recent messages or amend the last non-merge commit. Amend changes the commit ID and keeps a local recovery ref. Avoid rewriting published commits. A failed hook leaves your draft in the current session. Changes stays open after a commit. Press Escape to return to History. Use **Reload** only if an edit does not show up. Pause other writers while staging and committing.
 

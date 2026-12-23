@@ -163,18 +163,40 @@ public struct Overview: Sendable, Equatable {
     public let tracking: Tracking?
 }
 
+/// A binary diff or clean filter can hide a change to the actual working file.
+struct FileStamp: Sendable, Equatable {
+    let inode, size, mode: UInt64
+    let modified: Date
+
+    init?(_ file:URL) {
+        guard let info = try? FileManager.default.attributesOfItem(atPath:file.path),
+              info[.type] as? FileAttributeType == .typeRegular,
+              let inode = info[.systemFileNumber] as? NSNumber, let size = info[.size] as? NSNumber,
+              let mode = info[.posixPermissions] as? NSNumber, let modified = info[.modificationDate] as? Date else { return nil }
+        self.inode = inode.uint64Value
+        self.size = size.uint64Value
+        self.mode = mode.uint64Value
+        self.modified = modified
+    }
+}
+
 public struct EditPreview: Sendable {
     public let edit: Edit
     public let diff: String
     let bytes: Data
     let pieces: [Data]
+    let stamp: FileStamp?
+    public var canDiscard: Bool {
+        !edit.staged && !bytes.isEmpty && (edit.status == "D" ||
+            (stamp != nil && (edit.status == "M" || edit.status == "New")))
+    }
     // Computed once off the main thread: SwiftUI reads these on every body evaluation.
     public let allowsLines:Bool
     public let hunks:[String]
     public let patch:Patch
 
     /// Staging compares these bytes, so an equal decoded diff is not enough to keep a preview.
-    public func matches(_ other:EditPreview) -> Bool { edit == other.edit && bytes == other.bytes }
+    public func matches(_ other:EditPreview) -> Bool { edit == other.edit && bytes == other.bytes && stamp == other.stamp }
 
     /// Keep the index side of every unselected edit as context, then let Git recount the hunk.
     func singleLine(_ number:Int) throws -> Data {
@@ -263,10 +285,10 @@ extension Repository {
     public func preview(_ edit:Edit, in copy:WorkingCopy) throws -> EditPreview {
         try requireState(copy.edits.contains(edit),"Reload changes to inspect this file.")
         let bytes:Data
+        let url = URL(filePath:path).appending(path:edit.path)
+        let stamp = edit.staged ? nil : FileStamp(url)
         if edit.status == "New" {
-            let url = URL(filePath:path).appending(path:edit.path)
-            let info = try FileManager.default.attributesOfItem(atPath:url.path)
-            try requireState(info[.type] as? FileAttributeType == .typeRegular && ((info[.size] as? NSNumber)?.intValue ?? Int.max) <= (2 << 20),
+            try requireState((stamp?.size ?? UInt64.max) <= (2 << 20),
                              "Only regular new files up to 2 MiB can be previewed.")
             bytes = try run(["diff","--no-index"] + diffFlags + ["--","/dev/null",edit.path],limit:2 << 20,acceptDiff:true)
         } else {
@@ -281,7 +303,7 @@ extension Repository {
                 pieces = parts.dropFirst().map { Data((parts[0] + "\n@@ " + $0 + ($0.hasSuffix("\n") ? "" : "\n")).utf8) }
             }
         }
-        return EditPreview(edit:edit,diff:diff,bytes:bytes,pieces:pieces,
+        return EditPreview(edit:edit,diff:diff,bytes:bytes,pieces:pieces,stamp:stamp,
                            allowsLines:!pieces.isEmpty && !diff.contains("\\ No newline at end of file") && !diff.contains("\r"),
                            hunks:pieces.map { String(decoding:$0,as:UTF8.self).components(separatedBy:"\n").first { $0.hasPrefix("@@ ") } ?? "" },
                            patch:Patch(diff))
@@ -303,8 +325,8 @@ extension Repository {
         try requireState(!copy.submodules,"Review submodule updates in Git before continuing.")
     }
 
-    // Both kinds of staging check the reviewed index before writing and read the result back.
-    private func writeIndex(_ copy:WorkingCopy, _ write:(OperationStore) throws -> Void) throws -> WorkingCopy {
+    // Staging and discard check the reviewed index before writing and read the result back.
+    private func editCopy(_ copy:WorkingCopy, _ write:(OperationStore) throws -> Void) throws -> WorkingCopy {
         try withReadyCheckout(copy.branch) { store in
             try validateCopy(copy)
             try write(store)
@@ -322,10 +344,59 @@ extension Repository {
         try body(file.path)
     }
 
+    public func discardedFiles() throws -> URL {
+        try OperationStore(self).checkout.appending(path:"Discarded")
+    }
+
+    /// Discard only the reviewed worktree side. Never replace the index or use a blanket clean.
+    @discardableResult
+    public func discard(_ copy:WorkingCopy, preview selected:EditPreview, hunk:Int? = nil) throws -> WorkingCopy {
+        try editCopy(copy) { store in
+            let edit = selected.edit
+            try requireState(selected.canDiscard && copy.edits.contains(edit),"Select an unstaged file to discard.")
+            if let hunk { try requireState(selected.pieces.indices.contains(hunk),"Select a valid text hunk.") }
+            let file = URL(filePath:path).appending(path:edit.path)
+            let parent = file.deletingLastPathComponent()
+            try requireState(parent.resolvingSymlinksInPath().path == parent.path,"Check this path for symbolic links.")
+            let status = try workingStatus()
+            try requireOwner(status.branch,copy.branch)
+            try requireState(status.index == copy.index && !status.submodules && !status.edits.hasConflicts &&
+                             status.edits.contains(edit),"Changes moved. Review them again.")
+            let current = try preview(edit,in:copy)
+            try requireState(selected.matches(current),"File changed. Review it again before discarding.")
+            if edit.status == "D" {
+                // Without --force, a concurrent replacement cannot be overwritten.
+                try action(["--literal-pathspecs","checkout-index","--",edit.path])
+                return
+            }
+            let manager = FileManager.default
+            let backup = store.checkout.appending(path:"Discarded/"+UUID().uuidString+"/"+edit.path)
+            try manager.createDirectory(at:backup.deletingLastPathComponent(),withIntermediateDirectories:true,
+                                        attributes:[.posixPermissions:0o700])
+            try requireState(FileStamp(file) == selected.stamp,"File changed. Review it again before discarding.")
+            if edit.status == "New" {
+                try manager.moveItem(at:file,to:backup)
+                return
+            }
+            try manager.copyItem(at:file,to:backup)
+            try requireState(manager.contentsEqual(atPath:file.path,andPath:backup.path) && FileStamp(file) == selected.stamp,
+                             "Could not verify the recovery copy. Review the file again.")
+            try verifyOwner(copy.branch)
+            try validateCopy(copy)
+            if let hunk {
+                try withInput(current.pieces[hunk],".patch",store) {
+                    try action(["apply","--reverse","--whitespace=nowarn","--",$0])
+                }
+            } else {
+                try action(["--literal-pathspecs","checkout-index","--force","--",edit.path])
+            }
+        }
+    }
+
     /// Returns the checkout as it is after the change.
     @discardableResult
     public func changeIndex(_ copy:WorkingCopy, preview selected:EditPreview, hunk:Int? = nil, line:Int? = nil) throws -> WorkingCopy {
-        try writeIndex(copy) { store in
+        try editCopy(copy) { store in
             let edit = selected.edit
             let current = try preview(edit,in:copy)
             try requireState(!current.bytes.isEmpty && current.bytes == selected.bytes,"File changed. Reload and review it again.")
@@ -355,7 +426,7 @@ extension Repository {
         let listed = Set(copy.edits)
         try requireState(edits.allSatisfy(listed.contains),"Reload changes to stage these files.")
         try requireState(!edits.hasConflicts,"Resolve conflicts before staging.")
-        return try writeIndex(copy) { store in
+        return try editCopy(copy) { store in
             func write(_ command:[String], _ group:[Edit]) throws {
                 guard !group.isEmpty else { return }
                 // NUL-separated, so any name is read as is. Thousands of names would not fit as arguments.

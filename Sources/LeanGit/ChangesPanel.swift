@@ -69,6 +69,9 @@ struct ChangesPanel: View {
                 // Not .disabled, which would dim the list on every short write.
                 .allowsHitTesting(tab.busy == nil)
             Divider()
+            Button("Discarded Files",systemImage:"folder") { working.showDiscardedFiles() }
+                .buttonStyle(.link).padding(.top,10).help("Show recovery copies in Finder")
+                .disabled(tab.busy != nil)
             Button("Stash changes…",systemImage:"tray.and.arrow.down") { showStash = true }
                 .disabled(blocked || working.copy?.edits.isEmpty != false || working.copy?.conflicts == true)
                 .padding(10)
@@ -114,7 +117,30 @@ struct ChangesPanel: View {
     }
 }
 
+private struct DiscardRequest: Identifiable {
+    let id = UUID()
+    let copy:WorkingCopy
+    let preview:EditPreview
+    let hunk:Int?
+
+    var title:String {
+        if let hunk { return "Discard hunk \(hunk+1)?" }
+        switch preview.edit.status {
+        case "New": return "Move new file to Discarded Files?"
+        case "D": return "Restore deleted file?"
+        default: return "Discard unstaged changes to this file?"
+        }
+    }
+    var message:String {
+        let scope = copy.branch.short+"\n"+preview.edit.path+"\n\n"
+        if preview.edit.status == "D" { return scope+"Restore the file from the index. Staged changes stay intact." }
+        let detail = hunk.map { preview.hunks[$0]+"\n\n" } ?? ""
+        return scope+detail+"Staged changes stay intact. You can recover the current file from Discarded Files."
+    }
+}
+
 private struct DiffPane: View {
+    @State private var discard: DiscardRequest?
     let tab: Session
     private var working: WorkingChanges { tab.working }
     private var blocked: Bool { tab.slow }
@@ -127,6 +153,18 @@ private struct DiffPane: View {
             else if working.selection.count > 1 { several }
             else { single }
         }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+            .alert(item:$discard) { request in
+                let restore = request.preview.edit.status == "D"
+                return Alert(title:Text(request.title),message:Text(verbatim:request.message),
+                             primaryButton:.destructive(Text(restore ? "Restore" : "Discard")) {
+                                 working.discard(request.copy,preview:request.preview,hunk:request.hunk)
+                             },secondaryButton:.cancel())
+            }
+    }
+
+    private func requestDiscard(_ preview:EditPreview,hunk:Int? = nil) {
+        guard let copy = working.copy, working.selection == [preview.edit.id], tab.busy == nil else { return }
+        discard = DiscardRequest(copy:copy,preview:preview,hunk:hunk)
     }
 
     private func header<Actions:View>(_ title:String,@ViewBuilder _ actions:() -> Actions) -> some View {
@@ -177,6 +215,11 @@ private struct DiffPane: View {
         let edit = shown?.edit ?? (working.previewFailure == nil ? nil : selected.first)
         header(edit?.path ?? (working.selection.isEmpty ? "Select a file" : "")) {
             if let edit, !conflicts {
+                if let shown, shown.canDiscard {
+                    Button(shown.edit.status == "D" ? "Restore File…" : "Discard File…") { requestDiscard(shown) }
+                        .disabled(tab.busy != nil || working.selection != [shown.edit.id])
+                        .help("Discard only unstaged changes to this file")
+                }
                 Button(edit.staged ? "Unstage File" : "Stage File") { working.move([edit]) }
                     .buttonStyle(.borderedProminent).disabled(blocked)
             }
@@ -185,7 +228,8 @@ private struct DiffPane: View {
             let verb = shown.edit.staged ? "Unstage" : "Stage"
             PatchText(patch:shown.patch,
                       lineTitle:verb+" Line",applyLine:conflicts || !shown.allowsLines ? nil : { working.move([shown.edit],line:$0) },
-                      hunkTitle:verb+" Hunk",applyHunk:conflicts || shown.hunks.isEmpty ? nil : { working.move([shown.edit],hunk:$0) })
+                      hunkTitle:verb+" Hunk",applyHunk:conflicts || shown.hunks.isEmpty ? nil : { working.move([shown.edit],hunk:$0) },
+                      discardHunk:conflicts || !shown.canDiscard ? nil : { requestDiscard(shown,hunk:$0) })
                 .id(shown.edit.id).allowsHitTesting(tab.busy == nil)
         } else if let failure = working.previewFailure {
             ContentUnavailableView("Preview unavailable",systemImage:"doc.text.magnifyingglass",description:Text(failure))
@@ -200,6 +244,9 @@ private struct DiffPane: View {
                             Text("\(i+1)  "+title).tag(i)
                         }
                     }.lineLimit(1)
+                    if shown.canDiscard {
+                        Button("Discard Hunk…") { requestDiscard(shown,hunk:working.hunk) }
+                    }
                     Button(shown.edit.staged ? "Unstage Hunk" : "Stage Hunk") { working.move([shown.edit],hunk:working.hunk) }
                 }.padding(10).disabled(blocked)
             } else {
@@ -259,6 +306,7 @@ private struct PatchText: View {
     var applyLine: ((Int)->Void)?
     var hunkTitle = ""
     var applyHunk: ((Int)->Void)?
+    var discardHunk: ((Int)->Void)?
     var body: some View {
         GeometryReader { pane in
             ScrollView([.vertical,.horizontal]) {
@@ -276,6 +324,10 @@ private struct PatchText: View {
                             .fixedSize().textSelection(.enabled).padding(.horizontal,10)
                             if let applyHunk, line.hasPrefix("@@ "), let hunk = patch.hunkRows.firstIndex(of:i) {
                                 Button(hunkTitle) { applyHunk(hunk) }.buttonStyle(.borderless).controlSize(.small)
+                                if let discardHunk {
+                                    Button("Discard Hunk…") { discardHunk(hunk) }
+                                        .buttonStyle(.borderless).controlSize(.small).padding(.leading,8)
+                                }
                             }
                         }.frame(height:19)
                             .frame(maxWidth:.infinity,alignment:.leading)

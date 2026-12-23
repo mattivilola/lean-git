@@ -295,10 +295,39 @@ private struct Loaded: Sendable {
         // A single edit on screen is staged only if it still reads as reviewed.
         let reviewed = edits.count == 1 && shown?.edit == first && shown?.diff.isEmpty == false ? shown : nil
         guard reviewed != nil || (hunk == nil && line == nil) else { return }
-        let selected = selection
-        write(first.staged ? "Unstaging…" : "Staging…",{ repo in
-            let fresh = try reviewed.map { try repo.changeIndex(copy,preview:$0,hunk:hunk,line:line) }
+        update(first.staged ? "Unstaging…" : "Staging…",copy:copy,edits:edits) { repo in
+            try reviewed.map { try repo.changeIndex(copy,preview:$0,hunk:hunk,line:line) }
                 ?? repo.changeIndex(copy,edits:edits)
+        }
+    }
+
+    func discard(_ snapshot:WorkingCopy, preview:EditPreview, hunk:Int?) {
+        guard selection == [preview.edit.id], shown?.matches(preview) == true, copy?.sameIndex(as:snapshot) == true else {
+            tab?.error = "Changes moved. Review the file again before discarding."
+            return
+        }
+        let message = preview.edit.status == "D" ? "Restored file from the index" :
+            (hunk == nil ? "Discarded file changes" : "Discarded hunk")+" · Copy saved in Discarded Files"
+        update("Discarding…",copy:snapshot,edits:[preview.edit],notice:message) {
+            try $0.discard(snapshot,preview:preview,hunk:hunk)
+        }
+    }
+
+    func showDiscardedFiles() {
+        tab?.perform("Finding discarded files…",{ repo in
+            let folder = try repo.discardedFiles()
+            guard FileManager.default.fileExists(atPath:folder.path) else {
+                throw GitFailure("No discarded files saved for this checkout.")
+            }
+            return folder
+        }) { folder in NSWorkspace.shared.open(folder) }
+    }
+
+    private func update(_ label:String,copy:WorkingCopy,edits:[Edit],notice:String? = nil,
+                        change:@escaping @Sendable (Repository) throws -> WorkingCopy) {
+        let selected = selection
+        write(label,{ repo in
+            let fresh = try change(repo)
             // Read what comes next before publishing, so the view moves there in one update.
             let handled = !selected.isEmpty && selected.isSubset(of:edits.map(\.id))
             let next = handled ? fresh.following(edits,in:copy) : nil
@@ -306,6 +335,7 @@ private struct Loaded: Sendable {
             return (fresh,Patch(fresh.stagedPatch),handled,next?.id,preview)
         }) { [self] _,value in
             let (fresh,patch,handled,next,preview) = value
+            if let notice { tab?.notice = notice }
             succeeded()
             publish(fresh.overview(tracking:badge?.tracking))
             publish(fresh,patch)

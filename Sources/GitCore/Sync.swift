@@ -7,8 +7,14 @@ public struct SyncPlan: Sendable {
     public let incoming, outgoing: Int
     public let subjects: [String]
     public let firstPush: Bool
+    public let pullBlockedByEdits: Bool
     let route: String
     public var destination:String { remote+"/"+branch.short }
+}
+
+public enum SyncResult: Sendable {
+    case fastForwarded(String)
+    case review(SyncPlan)
 }
 
 extension Repository {
@@ -65,10 +71,20 @@ extension Repository {
             try requireState(incoming >= 0 && outgoing >= 0,"Cannot count this history.")
             let subjects = try text(["log","--no-notes","--format=%h %s","-n","50"] + range + ["--"])
                 .split(separator:"\n").map(String.init)
+            let blocked = try incoming > 0 && outgoing == 0 && !statusBytes().isEmpty
             try verifyOwner(branch)
             return SyncPlan(branch:branch,remote:remote,remoteOID:tip,incoming:incoming,outgoing:outgoing,
-                            subjects:subjects,firstPush:first,route:route)
+                            subjects:subjects,firstPush:first,pullBlockedByEdits:blocked,route:route)
         }
+    }
+
+    /// Only an explicit Sync can skip review, and only for an existing upstream.
+    /// sync rechecks the checkout, destination, server tip and local edits before writing.
+    public func syncCurrent(_ branch:Reference) throws -> SyncResult {
+        let plan = try prepareSync(branch)
+        guard !plan.firstPush, plan.incoming > 0, plan.outgoing == 0,
+              plan.remoteOID != nil, !plan.pullBlockedByEdits else { return .review(plan) }
+        return .fastForwarded(try sync(plan))
     }
 
     public func sync(_ plan:SyncPlan) throws -> String {
@@ -81,7 +97,7 @@ extension Repository {
             try verifyOwner(branch)
             if plan.incoming > 0, let tip = plan.remoteOID {
                 try requireState(plan.outgoing == 0,"Branches diverged. Compare them before merging.")
-                try requireState(try statusBytes().isEmpty,"Save or commit local edits before pulling.")
+                try requireState(try statusBytes().isEmpty,"Review local changes before pulling.")
                 try action(["merge","--ff-only","--no-overwrite-ignore","--no-autostash","--no-edit",tip])
                 try verifyOwner(Reference(name:branch.name,oid:tip))
                 return "Fast-forwarded "+branch.short+" · "+String(tip.prefix(9))

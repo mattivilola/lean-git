@@ -19,8 +19,8 @@ public enum SyncIndicator: Equatable, Sendable {
         case .checking: "Checking local branch status"
         case .untracked: "No upstream configured. Review publishing this branch"
         case .missing: "Upstream is missing. Fetch to check remote branches"
-        case .even: "No known differences. Check the remote again"
-        case .pull(let n): "Review pull · \(n) incoming " + (n == 1 ? "commit" : "commits")
+        case .even: "Check the remote and fast-forward if clean and behind"
+        case .pull(let n): "Fast-forward if clean · \(n) incoming " + (n == 1 ? "commit" : "commits")
         case .push(let n): "Review push · \(n) outgoing " + (n == 1 ? "commit" : "commits")
         case .diverged(let incoming, let outgoing): "Branches diverged · \(incoming) incoming, \(outgoing) outgoing. Compare before syncing"
         }

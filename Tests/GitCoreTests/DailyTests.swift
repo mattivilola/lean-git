@@ -133,7 +133,7 @@ import Testing
     try f.git("commit","-am","local")
     let owner = try repo.headRef()
     try f.git("push","origin","agent/ui:master")
-    let plan = try repo.prepareSync(owner)
+    guard case .review(let plan) = try repo.syncCurrent(owner) else { Issue.record("Divergence needs review"); return }
     #expect(plan.incoming == 1 && plan.outgoing == 1)
     #expect(throws:GitFailure.self) { try repo.sync(plan) }
     #expect(try repo.headRef() == owner)
@@ -213,4 +213,32 @@ import Testing
     #expect(try f.git("for-each-ref","--format=%(objectname)","refs/lean-git/history") == Data((owner.oid+"\n").utf8))
     #expect(throws:GitFailure.self) { try repo.commit(copy,message:"stale",amend:true) }
     #expect(try Data(contentsOf:f.path.appending(path:"a.txt")) == Data(modified.utf8))
+}
+
+@Test func syncOnlyFastForwardsCleanTrackedIncoming() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.setupRemote()
+    let repo = f.repo
+    let topic = try repo.headRef()
+    guard case .review(let publish) = try repo.syncCurrent(topic) else { Issue.record("Published without review"); return }
+    #expect(publish.firstPush && publish.remoteOID == nil)
+    try f.git("push","origin","agent/ui:master")
+    try f.git("switch","master")
+    let base = try repo.headRef()
+    try f.git("branch","--unset-upstream")
+    guard case .review(let proposed) = try repo.syncCurrent(base) else { Issue.record("Used an unconfigured upstream"); return }
+    #expect(proposed.firstPush && proposed.incoming == 1)
+    try f.git("branch","--set-upstream-to=origin/master")
+    try f.write("unsaved","untracked")
+    guard case .review(let blocked) = try repo.syncCurrent(base) else { Issue.record("Pulled with edits"); return }
+    #expect(blocked.pullBlockedByEdits)
+    #expect(try repo.headRef() == base)
+    try f.delete("untracked")
+    guard case .fastForwarded = try repo.syncCurrent(base) else { Issue.record("Expected a direct pull"); return }
+    #expect(try repo.headRef().oid == topic.oid)
+    try f.git("commit","--allow-empty","-m","local")
+    guard case .review(let outgoing) = try repo.syncCurrent(repo.headRef()) else { Issue.record("Pushed without review"); return }
+    #expect(outgoing.outgoing == 1 && outgoing.incoming == 0)
+    #expect(try f.tip("origin/master") == topic.oid)
 }

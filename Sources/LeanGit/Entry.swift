@@ -75,7 +75,7 @@ import GitCore
                 Button("Fetch") { work.active?.fetchCurrent() }
                     .keyboardShortcut("f",modifiers:[.command,.shift])
                     .disabled(work.active?.currentBranch == nil || work.active?.slow == true)
-                Button("Pull or Push…") { work.active?.reviewSync() }
+                Button("Sync") { work.active?.syncCurrent() }
                     .keyboardShortcut("s",modifiers:[.command,.shift])
                     .disabled(work.active?.currentBranch == nil || work.active?.slow == true)
             }
@@ -331,6 +331,22 @@ struct History: View {
                     }
                 }.padding(.horizontal,13).frame(height:39)
                 Divider()
+                if tab.file == nil, tab.comparison == nil, let branch = tab.currentBranch,
+                   let badge = tab.working.badge, badge.files > 0 {
+                    Button { tab.openChanges() } label: {
+                        HStack(spacing:8) {
+                            Image(systemName:badge.conflicts ? "exclamationmark.triangle.fill" : "square.and.pencil")
+                                .foregroundStyle(badge.conflicts ? Color.orange : LeanBrand.accent)
+                            Text("\(badge.files) uncommitted " + (badge.files == 1 ? "file" : "files")).fontWeight(.medium)
+                            Text("on "+branch.short).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Text("View Changes").fontWeight(.medium).foregroundStyle(LeanBrand.accent)
+                            Image(systemName:"chevron.right").font(.caption).foregroundStyle(LeanBrand.accent)
+                        }.padding(.horizontal,13).frame(height:36).contentShape(Rectangle())
+                    }.buttonStyle(.plain).background(LeanBrand.accent.opacity(0.06))
+                        .disabled(tab.busy != nil).help("View local changes and commit ⇧⌘G")
+                    Divider()
+                }
                 if let review = tab.comparison, tab.file == nil {
                     IncomingList(tab:tab,review:review).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
                 } else if snapshot.commits.isEmpty {

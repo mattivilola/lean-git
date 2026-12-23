@@ -21,6 +21,9 @@ struct ToolbarActions: View {
     }
     private var syncHint: String {
         if tab.remoteActivity == .sync { return "Checking the remote…" }
+        if case .pull = sync, let badge, badge.files > 0 {
+            return "Check upstream and review local changes before pulling"
+        }
         return sync.hint + (badge?.tracking.map { " · "+$0.upstream } ?? "")
     }
 
@@ -43,7 +46,7 @@ struct ToolbarActions: View {
                     }
                 }
         }.accessibilityLabel("Fetch").accessibilityValue(fetchHint).help(fetchHint+" ⇧⌘F")
-        Button { tab.reviewSync() } label: {
+        Button { tab.syncCurrent() } label: {
             HStack(spacing:4) {
                 switch sync {
                 case .pull(let n): counted("arrow.down",n).foregroundStyle(LeanBrand.accent)

@@ -83,6 +83,20 @@ extension Session {
             }
         }
     }
+    func syncCurrent() {
+        guard busy == nil, let branch = currentBranch else { return }
+        remoteActivity = .sync
+        working.cancel()
+        perform("Checking upstream…",{ try $0.syncCurrent(branch) }) { [self] result in
+            switch result {
+            case .fastForwarded(let message):
+                notice = message
+                source = ""
+                afterWrite = true
+            case .review(let plan): sheet = .sync(plan)
+            }
+        }
+    }
     func reviewSync() {
         guard busy == nil, let branch = currentBranch else { return }
         remoteActivity = .sync
@@ -182,10 +196,13 @@ struct ActionSheet: View {
         Text("\(plan.incoming) incoming · \(plan.outgoing) outgoing").font(.headline)
         if diverged {
             Text("Branches diverged. Compare them and reconcile the histories before syncing.").foregroundStyle(.orange)
+        } else if plan.pullBlockedByEdits {
+            Label("Review your local changes before pulling. You can stash, commit or discard them.",
+                  systemImage:"square.and.pencil")
         } else if plan.remoteOID == nil {
             Text("Publish a new branch and set its upstream. Outgoing commits exclude locally known history on this remote.")
         } else if plan.incoming > 0 {
-            Text("Fast-forward only. Save local edits first.")
+            Text("Fast-forward only. Your working tree must be clean.")
         } else if !ready { Text("Up to date") }
         else if plan.firstPush { Text("Set this branch as your upstream.") }
         if !plan.subjects.isEmpty {
@@ -203,11 +220,14 @@ struct ActionSheet: View {
                     tab.source = plan.branch.name
                     tab.destination = "refs/remotes/"+plan.destination
                     tab.compare()
-                }
+                }.keyboardShortcut(.defaultAction)
+            } else if plan.pullBlockedByEdits {
+                Button("View Changes") { tab.openChanges() }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             } else if ready {
                 Button(publish ? "Push" : plan.incoming > 0 ? "Pull Fast-Forward" : "Set Upstream") {
                     tab.write("Synchronizing…") { try $0.sync(plan) }
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
         }
     }
