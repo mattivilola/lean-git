@@ -62,7 +62,10 @@ extension Session {
         source = from.name
         destination = to.name
         let progress = MergeProgress(previewing:to.short)
-        perform("Preparing merge preview…",progress:progress,{ try $0.prepareMerge(from,into:to,progress:progress) }) { [self] in sheet = .merge($0) }
+        perform("Preparing merge preview…",progress:progress,{ try $0.prepareMerge(from,into:to,progress:progress) }) { [self] plan in
+            rememberBranches(from,to)
+            sheet = .merge(plan)
+        }
     }
     var currentBranch: Reference? {
         guard let current = snapshot?.current else { return nil }

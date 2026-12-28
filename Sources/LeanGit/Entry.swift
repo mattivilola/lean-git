@@ -88,8 +88,9 @@ import GitCore
                     .disabled(work.active?.snapshot == nil || work.active?.sheet != nil)
                 Button("Compare Branches") { work.active?.compare() }.keyboardShortcut("k").disabled(work.active?.canCompare != true)
                 Button("Preview Merge & Push…") {
-                    if let tab = work.active, let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
+                    work.active?.previewSelectedMerge()
                 }.keyboardShortcut("m",modifiers:[.command,.shift])
+                    .disabled(work.active?.canPreviewMerge != true)
                 Button("Find Commit…") { work.active?.findCommit() }.keyboardShortcut("f")
                     .disabled(work.active?.snapshot == nil || work.active?.sheet != nil || work.picker)
                 Button("Back to History") { work.active?.back() }.keyboardShortcut(.escape,modifiers:[])
@@ -290,23 +291,7 @@ struct History: View {
     @Bindable var tab: Session
     var body: some View {
         VStack(spacing:0) {
-            HStack(spacing:8) {
-                branchMenu(tab.selectedRef,placeholder:"Source",choice:$tab.source)
-                Image(systemName:"arrow.right").foregroundStyle(.secondary)
-                branchMenu(tab.targetRef,placeholder:"Destination",choice:$tab.destination)
-                Spacer(minLength:0)
-                Menu {
-                    LocalMenu(tab:tab)
-                    Divider()
-                    Button("Resolve & Continue…") { tab.present(.resolution) }
-                } label: { Image(systemName:"ellipsis.circle") }
-                    .menuStyle(.borderlessButton).fixedSize().help("Local history actions").disabled(tab.slow)
-                Button("Compare") { tab.compare() }.disabled(!tab.canCompare)
-                Button("Merge & Push…") {
-                    if let from = tab.selectedRef, let to = tab.targetRef { tab.mergePreview(from,to) }
-                }.disabled(!tab.canCompare || tab.selectedRef?.local != true || tab.targetRef?.local != true || tab.slow || tab.stale || tab.reading || tab.reviewMismatch || tab.comparison?.count == 0)
-                    .buttonStyle(.borderedProminent)
-            }.padding(.horizontal,12).frame(height:47)
+            HistoryActionsBar(tab:tab)
             Divider()
             Banners(tab:tab)
             if let snapshot = tab.snapshot {
@@ -413,9 +398,7 @@ struct History: View {
             Task { @MainActor in searching = true }
         }
     }
-    func branchMenu(_ ref:Reference?,placeholder:String,choice:Binding<String>) -> some View {
-        BranchPicker(tab:tab,ref:ref,placeholder:placeholder,choice:choice)
-    }
+
 }
 
 struct Details: View {
@@ -466,15 +449,19 @@ struct Details: View {
                     HStack {
                         Text(file.status).font(.system(.caption,design:.monospaced,weight:.bold))
                             .foregroundStyle(file.status == "A" ? Color.green : file.status == "D" ? .red : .orange)
-                        VStack(alignment:.leading,spacing:2) {
-                            Text((file.path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
-                            let dir = (file.path as NSString).deletingLastPathComponent
-                            if !dir.isEmpty { Text(dir).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-                        }
+                        FilePathLabel(path:file.path)
                     }.padding(.vertical,4).help(file.path).tag(file.id)
-                    .contextMenu { Button("Blame & History…") { tab.inspect(file) }.disabled(tab.slow || tab.reading) }
                 }
             }.listStyle(.inset)
+                .contextMenu(forSelectionType:Data.self) { ids in
+                    if let id = ids.first, let file = tab.changes.first(where:{ $0.id == id }) {
+                        Button("Show Changes",systemImage:"doc.text.magnifyingglass") { tab.show(file) }
+                        Button("Blame & History…",systemImage:"clock.arrow.circlepath") { tab.inspect(file) }
+                            .disabled(tab.slow || tab.reading)
+                        Divider()
+                        FileActions(tab:tab,path:file.path)
+                    }
+                }
                 // Not .disabled, which would dim the list on every quick load.
                 .allowsHitTesting(!tab.reading)
                 .onChange(of:tab.id) { filter = "" }

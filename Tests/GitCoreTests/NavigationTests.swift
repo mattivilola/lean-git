@@ -93,3 +93,33 @@ import Testing
     layout.save(checkout:"one",defaults:store)
     #expect(SidebarLayout(checkout:"one",defaults:reopened).open.isEmpty)
 }
+
+@Test func quickActionsRememberOnlyValidLocalPairsForTheSameBranch() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.git("branch","staging")
+    try f.git("update-ref","refs/remotes/origin/staging","HEAD")
+    let graph = try f.repo.snapshot()
+    let owner = "refs/heads/agent/ui", stage = "refs/heads/staging", master = "refs/heads/master"
+    let pair = graph.branchPair(saved:[owner,stage,master],preferredTarget:stage)
+    #expect(pair.0 == stage && pair.1 == master)
+    for saved in [[],[owner],[master,stage,master],[owner,stage,stage],
+                  [owner,stage,"refs/heads/deleted"],[owner,"refs/remotes/origin/staging",master]] {
+        let fallback = graph.branchPair(saved:saved,preferredTarget:owner)
+        #expect(fallback.0 == owner && fallback.1 == master)
+    }
+    #expect(graph.branchPair(saved:[],preferredTarget:stage).1 == stage)
+}
+
+@Test func workingFilesAreLimitedToRegularFilesInThisCheckout() throws {
+    let f = try Fixture()
+    defer { try? f.remove() }
+    try f.write("hello","name #1 %.swift")
+    try FileManager.default.createSymbolicLink(atPath:f.path.path+"/alias",withDestinationPath:"a.txt")
+    try FileManager.default.createSymbolicLink(atPath:f.path.path+"/outside",withDestinationPath:"/tmp")
+    let repo = f.repo
+    #expect(repo.workingFile("name #1 %.swift")?.path == repo.path+"/name #1 %.swift")
+    for path in ["missing","",".git",".git/config","../a.txt","alias","outside/"+f.path.lastPathComponent+"/a.txt"] {
+        #expect(repo.workingFile(path) == nil)
+    }
+}

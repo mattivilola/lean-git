@@ -96,6 +96,18 @@ public struct Snapshot: Sendable {
     public let generation = UUID()
     private let byName: [String: Reference]
     public func branch(named name:String) -> Reference? { byName[name] }
+    /// Restore a local pair only for the same checkout branch and still-existing refs.
+    public func branchPair(saved:[String], preferredTarget:String?) -> (String,String) {
+        if saved.count == 3, saved[0] == current.branch, saved[1] != saved[2],
+           byName[saved[1]]?.local == true, byName[saved[2]]?.local == true {
+            return (saved[1],saved[2])
+        }
+        let source = current.branch ?? branches.first(where: \.local)?.name ?? ""
+        let choices = [preferredTarget ?? "", "refs/heads/master","refs/heads/main","refs/heads/staging"]
+        let target = choices.first { $0 != source && byName[$0] != nil }
+            ?? branches.first { $0.local && $0.name != source }?.name ?? ""
+        return (source,target)
+    }
     public func reviewTarget(for source:Reference, remembered:String?) -> Reference? {
         guard source.local || source.remote else { return nil }
         if let remembered, let target = byName[remembered], target != source { return target }

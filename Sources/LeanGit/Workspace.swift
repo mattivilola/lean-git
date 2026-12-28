@@ -106,6 +106,7 @@ struct HistoryFilter: Sendable {
     var afterWrite = false
     var paused = false
     var selection: Commit?
+    var branchAction: BranchAction?
     var source = ""
     var destination = ""
     var comparison: Comparison?
@@ -116,6 +117,29 @@ struct HistoryFilter: Sendable {
     var includeReviewed = false
     var reviewQueue:ReviewQueue?
     private var reviewTargets: [String:String] = [:]
+    private var savedPair: [String] = []
+
+    func rememberBranches(_ from:Reference, _ to:Reference) {
+        guard let owner = snapshot?.current.branch, from.local, to.local else { return }
+        savedPair = [owner,from.name,to.name]
+        if ProcessInfo.processInfo.environment["LEANGIT_FIXTURES"] == nil {
+            UserDefaults.standard.set(savedPair,forKey:"branchPair."+repo.path)
+        }
+    }
+
+    func chooseBranches(_ action:BranchAction) {
+        guard let snapshot else { return }
+        if action == .merge && (selectedRef?.local != true || targetRef?.local != true || source == destination) {
+            (source,destination) = snapshot.branchPair(saved:savedPair,preferredTarget:nil)
+        }
+        branchAction = action
+    }
+
+    func leaveBranchActions() {
+        branchAction = nil
+        if comparison != nil || (reading && selection == nil) { endComparison() }
+    }
+
     func reviewTarget(_ ref:Reference) -> Reference? {
         snapshot?.reviewTarget(for:ref, remembered:reviewTargets[ref.name])
     }
@@ -214,6 +238,7 @@ struct HistoryFilter: Sendable {
         expanded = Set(UserDefaults.standard.stringArray(forKey:"folders."+repo.path) ?? [])
         reviewTargets = UserDefaults.standard.dictionary(forKey:"reviewTargets."+repo.path) as? [String:String] ?? [:]
         destination = UserDefaults.standard.string(forKey: "target."+repo.path) ?? ""
+        savedPair = UserDefaults.standard.stringArray(forKey:"branchPair."+repo.path) ?? []
         working.tab = self
     }
 
@@ -229,7 +254,9 @@ struct HistoryFilter: Sendable {
     }
     /// Escape leaves Changes first. An open history patch stays behind it.
     func back() {
-        if changesOpen { changesOpen = false } else { closePatch() }
+        if changesOpen { changesOpen = false }
+        else if file != nil { closePatch() }
+        else { leaveBranchActions() }
     }
 
     var branches: [Reference] { snapshot?.branches ?? [] }
@@ -240,6 +267,13 @@ struct HistoryFilter: Sendable {
         return source != comparison.source.name || destination != comparison.target.name
     }
     var canCompare: Bool { source != destination && selectedRef != nil && targetRef != nil }
+    var canPreviewMerge: Bool {
+        canCompare && selectedRef?.local == true && targetRef?.local == true &&
+        !slow && !stale && !reading && !reviewMismatch && comparison?.count != 0
+    }
+    func previewSelectedMerge() {
+        if canPreviewMerge, let from = selectedRef, let to = targetRef { mergePreview(from,to) }
+    }
     var before: String? { if selection == nil, let comparison { return comparison.base }; return selection?.parents.first }
     var after: String? { selection?.id ?? comparison?.source.oid }
 
@@ -328,6 +362,7 @@ struct HistoryFilter: Sendable {
                 }
                 if afterWrite {
                     afterWrite = false
+                    branchAction = nil
                     source = result.current.branch ?? ""
                     if let tip = result.commits.first(where: { $0.id == result.current.oid }) {
                         // A new tip after a write must never appear to contain the previous commit's files.
@@ -337,12 +372,7 @@ struct HistoryFilter: Sendable {
                 }
                 if let comparison { stale = comparison.outdated(in: result.refs) }
                 if snapshot == nil {
-                    source = result.current.branch ?? result.refs.first(where: { $0.local })?.name ?? ""
-                    if !result.refs.contains(where: { $0.name == destination }) {
-                        destination = ["refs/heads/master","refs/heads/main","refs/heads/staging"].first {
-                            name in name != source && result.refs.contains { $0.name == name }
-                        } ?? result.refs.first { $0.local && $0.name != source }?.name ?? ""
-                    }
+                    (source,destination) = result.branchPair(saved:savedPair,preferredTarget:destination)
                 }
                 if snapshot?.generation != result.generation {
                     snapshot = result
@@ -446,6 +476,7 @@ struct HistoryFilter: Sendable {
                 let review = try await read { try repo.compare(from, into: to) }
                 guard let self else { return }
                 if remember {
+                    rememberBranches(from,to)
                     reviewTargets[from.name] = to.name
                     if ProcessInfo.processInfo.environment["LEANGIT_FIXTURES"] == nil {
                         UserDefaults.standard.set(reviewTargets,forKey:"reviewTargets."+repo.path)
@@ -457,6 +488,7 @@ struct HistoryFilter: Sendable {
                 loadLedger()
                 reviewQueue = queue
                 comparison = review
+                branchAction = nil
                 changes = review.files
                 stale = review.outdated(in: snapshot?.refs ?? [])
             } catch {

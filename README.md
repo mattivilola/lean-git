@@ -36,6 +36,8 @@ A blue dot on **Fetch** means you haven’t fetched for this tracked branch in t
 
 The graph uses a laptop for a local branch, a cloud for a remote-tracking branch and a check for HEAD. The current branch shows its ahead (↑) and behind (↓) counts. A remote tip marked **+6** has six commits to review. The dot separator in **name · +2** indicates two additional labels on the same commit. Hover to see all names. Fetch to update the local view of the remote, then choose **Review ↓6** to inspect the incoming commits without pulling, even outside the loaded rows.
 
+The quick actions above History show **Merge…**, **Compare…**, **Cherry-pick…** and **Revert…**. Select a non-merge commit to preview a cherry-pick or revert. Open **More** for local history actions. Choose **Merge…** or **Compare…** to see the branch pickers and use the back arrow to return. Lean Git remembers the last local pair you compared or previewed for merge when you reopen the same checkout on the same branch. **⌘K** compares the selected pair directly and **⇧⌘M** previews Merge & Push.
+
 Right-click a commit to inspect or copy it, or preview cherry-pick or revert for an ordinary commit. Right-click a branch to reveal, review or switch it. Drag **Local**, **Worktrees**, **Remotes** or **Tags** onto another heading to reorder sections, or right-click a heading to move it. Each checkout remembers its layout and which sections were open.
 
 ## Agent review inbox
@@ -59,6 +61,8 @@ The inbox uses local branches and remote-tracking refs. Fetch first if needed. M
 ![Committed file diff in Lean Git](brand/marketing/screenshots/diff.png)
 
 ## Trace and edit history
+
+History and Changes emphasize the first two folders of each path. Right-click a file to copy its name, repository-relative path or absolute path. **Open in Lean VS Code** and **Reveal in Finder** use the current working copy, which may differ from the selected commit. These actions require a regular file in this checkout. History and path copying still work for deleted files.
 
 Click a file and switch between **Unified** and **Side by side**. Unified patches show old and new line numbers. Recent file lists and patches are cached in memory. Use **⌘R** to clear the review cache and reread the repository. Choose **Blame & History** to find who last changed a line at the selected revision. Click an ID to open that commit, including commits outside the loaded graph. File history follows renames for up to 300 commits. For a deletion the viewer uses the earlier revision.
 

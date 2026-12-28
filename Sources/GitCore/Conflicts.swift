@@ -10,16 +10,6 @@ public struct ConflictFile: Sendable {
 }
 
 extension Repository {
-    private func resolvedURL(_ name:String) throws -> URL {
-        let root = URL(filePath:path)
-        let url = root.appending(path:name)
-        try requireState(url.standardizedFileURL.path == path+"/"+name &&
-                         url.resolvingSymlinksInPath().path == url.path &&
-                         !name.split(separator:"/").contains(where:{ $0.lowercased() == ".git" }),
-                         "Resolve nonstandard paths in Git.")
-        return url
-    }
-
     private func decodeConflict(_ bytes:Data) throws -> String {
         guard bytes.count <= 2 << 20, !bytes.contains(0), let text = String(data:bytes,encoding:.utf8) else {
             throw GitFailure("Use an external resolver for binary, large or non-UTF-8 files.")

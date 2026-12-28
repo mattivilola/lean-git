@@ -65,6 +65,10 @@ struct ChangesPanel: View {
                                 .disabled(blocked || working.copy?.conflicts != false)
                         }
                     }
+                    if edits.count == 1, let edit = edits.first {
+                        Divider()
+                        FileActions(tab:tab,path:edit.path)
+                    }
                 }
                 // Not .disabled, which would dim the list on every short write.
                 .allowsHitTesting(tab.busy == nil)
@@ -101,15 +105,11 @@ struct ChangesPanel: View {
     private func row(_ edit:Edit,_ conflicts:Bool) -> some View {
         let action = edit.staged ? "Unstage" : "Stage"
         let letter = edit.status == "New" ? "N" : edit.status == "Conflict" ? "!" : edit.status
-        let name = (edit.path as NSString).lastPathComponent, dir = (edit.path as NSString).deletingLastPathComponent
         return HStack {
             Text(letter).font(.system(.caption,design:.monospaced,weight:.bold))
                 .foregroundStyle(edit.status == "A" || edit.status == "New" ? Color.green : edit.status == "D" ? .red : .orange)
                 .accessibilityLabel(edit.status).help(edit.status)
-            VStack(alignment:.leading,spacing:2) {
-                Text(name).lineLimit(1).truncationMode(.middle)
-                if !dir.isEmpty { Text(dir).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-            }
+            FilePathLabel(path:edit.path)
             Spacer()
             Button(action+" "+edit.path,systemImage:edit.staged ? "minus" : "plus") { working.move([edit]) }
                 .labelStyle(.iconOnly).buttonStyle(.borderless).help(action).disabled(conflicts)

@@ -23,6 +23,23 @@ public struct Repository: Hashable, Sendable {
         self.path = URL(filePath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
 
+    func resolvedURL(_ name:String) throws -> URL {
+        let root = URL(filePath:path)
+        let url = root.appending(path:name)
+        try requireState(url.standardizedFileURL.path == path+"/"+name &&
+                         url.resolvingSymlinksInPath().path == url.path &&
+                         !name.split(separator:"/").contains(where:{ $0.lowercased() == ".git" }),
+                         "Resolve nonstandard paths in Git.")
+        return url
+    }
+
+    /// External editors receive only regular files in this checkout, never a symlink target.
+    public func workingFile(_ name:String) -> URL? {
+        guard let url = try? resolvedURL(name),
+              (try? url.resourceValues(forKeys:[.isRegularFileKey]))?.isRegularFile == true else { return nil }
+        return url
+    }
+
     // Resolve the active developer directory once. Avoid shell lookup and repository-controlled executables.
     private static let executable: URL = {
         let fallback = URL(filePath: "/usr/bin/git")

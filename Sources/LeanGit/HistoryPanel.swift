@@ -170,13 +170,14 @@ struct InspectPanel: View {
 
 struct LocalMenu: View {
     let tab:Session
+    var includeCommitActions = true
     var body:some View {
         if let owner = tab.currentBranch {
             if let other = tab.selectedRef?.name == owner.name ? tab.targetRef : tab.selectedRef, other.name != owner.name {
                 Button("Rebase "+owner.short+" onto "+other.short+"…") { tab.previewHistory(.rebase,target:other) }
                 Button("Merge "+other.short+" into "+owner.short+" locally…") { tab.previewHistory(.merge,target:other) }
             }
-            if let selection = tab.selection, tab.comparison == nil {
+            if includeCommitActions, let selection = tab.selection, selection.parents.count <= 1, tab.comparison == nil {
                 Button("Cherry-pick "+String(selection.id.prefix(9))+"…") { tab.previewHistory(.pick) }
                 Button("Revert "+String(selection.id.prefix(9))+"…") { tab.previewHistory(.revert) }
             }
