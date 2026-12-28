@@ -5,11 +5,13 @@ import GitCore
 @main struct LeanGit: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var updates = Updates()
+    @State private var support = SupportReminder()
     @AppStorage("showStatusBar") private var showStatusBar = true
     @State private var work = Workspace()
     var body: some Scene {
         Window("Lean Git", id: "workspace") {
             WorkspaceView(work: work)
+                .modifier(SupportPresentation(work:work, support:support))
                 .frame(minWidth: 980, minHeight: 610)
                 .preferredColorScheme(work.captureScheme)
                 .tint(LeanBrand.accent)
@@ -52,6 +54,9 @@ import GitCore
                 Toggle("Download Updates Automatically",isOn:Binding(get:{updates.install},set:updates.enableDownloads))
                     .disabled(!updates.available || !updates.checks)
                 if let failure = updates.failure { Text(failure) }
+                Divider()
+                Button("Support Lean Git…") { support.present() }
+                    .disabled(support.showing || !work.canPresentSupport)
             }
             CommandGroup(replacing:.newItem) {
                 Button("Open Repository…") { work.choose() }.keyboardShortcut("o")

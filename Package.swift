@@ -8,6 +8,7 @@ let package = Package(
     targets: [
         .target(name: "GitCore"),
         .executableTarget(name: "LeanGit", dependencies: ["GitCore",.product(name:"Sparkle",package:"Sparkle")], linkerSettings: [.unsafeFlags(["-Xlinker","-rpath","-Xlinker","@executable_path/../Frameworks"])]),
-        .testTarget(name: "GitCoreTests", dependencies: ["GitCore"])
+        .testTarget(name: "GitCoreTests", dependencies: ["GitCore"]),
+        .testTarget(name: "LeanGitTests", dependencies: ["LeanGit"])
     ]
 )

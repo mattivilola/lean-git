@@ -20,6 +20,12 @@ Requires Apple silicon, macOS 26 or later and Git from Xcode or Command Line Too
 
 This is an early preview. Start with a trusted checkout. Hooks, filters and credential helpers can run during Git operations. Keep other writers paused when switching a busy checkout.
 
+## Support Lean Git
+
+Lean Git is free and open source. If it saves you time, choose **Lean Git → Support Lean Git…** to buy me a coffee or a beer. Every donation helps me keep improving it.
+
+After five separate days of use, Lean Git may show a reminder when you open or return to History. **Not Now** or Escape snoozes it for 30 days. **Don’t Ask Again** turns reminders off on this Mac. **Donate Now** opens Buy Me a Coffee in your browser. When you return, choose **I Donated — Don’t Ask Again** to stop reminders. Lean Git keeps this preference locally and doesn’t check payment records.
+
 ## Navigate large repositories
 
 Drag a repository tab to the left or right half of another tab to insert it before or after that tab. A blue line marks the drop position. Right-click a tab for **Move Tab Left** or **Move Tab Right**. The order is saved on your Mac. Reordering keeps the selected checkout, patch and draft in place and updates the ⌘1–9 shortcuts.
