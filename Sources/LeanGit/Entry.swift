@@ -167,7 +167,9 @@ struct WorkspaceView: View {
                             Divider().frame(height:15)
                             HStack(spacing:6) { Image(systemName:"arrow.triangle.branch"); Text(current.label) }.foregroundStyle(.secondary)
                         }
-                    }.fixedSize()
+                    }
+                    .padding(.horizontal, 12)
+                    .fixedSize()
                 }
             }
             ToolbarItemGroup {
